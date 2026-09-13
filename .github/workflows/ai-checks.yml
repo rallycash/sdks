@@ -1,0 +1,184 @@
+name: AI Checks (Claude)
+
+# Comment on a PR: @claude checks [optional instructions]
+# Example: @claude checks fix lint in app/components only
+# Runs yarn typecheck, yarn lint:errors, and yarn test; fixes failures; pushes to the PR branch.
+# Replies via a single progress comment (spinner while running, summary when done).
+#
+# Setup (GitHub → Settings → Secrets and variables → Actions):
+#   Secret: ANTHROPIC_API_KEY
+#   Variable (optional): AI_CHECKS_ENABLED = true
+#   Variable (optional): AI_REVIEW_MODEL (defaults to sonnet; set to override)
+#
+# Note: cannot push to fork head branches with the default GITHUB_TOKEN.
+
+on:
+  issue_comment:
+    types: [created]
+
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  claude-checks:
+    if: >-
+      ${{ vars.AI_CHECKS_ENABLED == 'true'
+      && (contains(github.event.comment.body, '@claude checks ') || endsWith(github.event.comment.body, '@claude checks'))
+      && github.event.comment.user.type != 'Bot'
+      && github.event.issue.pull_request != null }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ai-checks-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve PR context
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUM="${{ github.event.issue.number }}"
+          echo "number=$PR_NUM" >> "$GITHUB_OUTPUT"
+
+          HEAD_REF="$(gh pr view "$PR_NUM" --json headRefName -q .headRefName)"
+          echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+
+          IS_CROSS="$(gh pr view "$PR_NUM" --json isCrossRepository -q .isCrossRepository)"
+          echo "is_cross=$IS_CROSS" >> "$GITHUB_OUTPUT"
+
+      - name: Skip fork PRs
+        if: steps.pr.outputs.is_cross == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "${{ steps.pr.outputs.number }}" --body \
+            "⚠️ @${{ github.event.comment.user.login }} - \`@claude checks\` cannot push to fork head branches with the default \`GITHUB_TOKEN\`. Run checks locally or enable a PAT with write access."
+          exit 1
+
+      - name: Checkout PR head branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr checkout "${{ steps.pr.outputs.number }}"
+
+      - name: Configure git author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Parse additional instructions
+        id: instructions
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          INSTRUCTIONS=$(printf '%s' "$COMMENT_BODY" | sed -E 's/.*@claude checks\b[[:space:]]*//I' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')
+          {
+            echo "text<<EOF"
+            printf '%s\n' "$INSTRUCTIONS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: yarn
+          cache-dependency-path: yarn.lock
+      - run: yarn install --immutable
+
+      - name: Post Claude progress comment
+        id: progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COMMENT_ID=$(bash .github/scripts/claude-progress-comment.sh post \
+            "${{ steps.pr.outputs.number }}" \
+            "@claude checks for @${{ github.event.comment.user.login }}" \
+            "Running \`yarn typecheck\`, \`yarn lint:errors\`, and \`yarn test\` on \`${{ steps.pr.outputs.head_ref }}\`…")
+          echo "comment_id=$COMMENT_ID" >> "$GITHUB_OUTPUT"
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ steps.pr.outputs.number }}
+            PR HEAD BRANCH: ${{ steps.pr.outputs.head_ref }}
+            REQUESTED BY: ${{ github.event.comment.user.login }}
+            TRIGGER COMMENT ID: ${{ github.event.comment.id }}
+            PROGRESS COMMENT ID: ${{ steps.progress.outputs.comment_id }}
+            JOB RUN URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TRIGGER COMMENT BODY:
+            ---
+            ${{ github.event.comment.body }}
+            ---
+
+            ## Additional instructions (optional - text after @claude checks)
+            ---
+            ${{ steps.instructions.outputs.text }}
+            ---
+            When non-empty, treat these as constraints on WHAT to fix (e.g. "type errors only", "skip test refactors").
+
+            ## When to ask vs proceed (default: proceed)
+            Bias toward action. Fix type, lint, and test failures mechanically without asking when the correct fix is clear.
+
+            ONLY pause and ask when a failure requires a **material** product/architecture decision you cannot infer - e.g. deleting vs rewriting a failing test that encodes business rules.
+
+            Do NOT ask for: obvious type errors, lint auto-fixes, missing imports, stale snapshots, or equivalent implementations.
+
+            When you must ask (should be rare):
+            - Update **Progress comment** with numbered questions (do not post a new comment)
+            - End with: "Reply with answers and re-run \`@claude checks\` to continue."
+            - Do NOT commit, push, or claim fixes until answered
+            If the trigger comment answers prior questions, proceed immediately.
+
+            ## Progress comment (required)
+            An in-progress comment was posted (PROGRESS COMMENT ID). When you finish - or need user input - UPDATE that same comment. Do not post a separate summary comment.
+
+            `gh api -X PATCH repos/${{ github.repository }}/issues/comments/${{ steps.progress.outputs.comment_id }} -f body="..."`
+
+            Final body format:
+            - Success: `**Claude finished @${{ github.event.comment.user.login }}'s task** - [View job run](JOB RUN URL)` then `---` then a SHORT summary (what failed initially, what you changed, final check status). Keep under ~15 lines.
+            - Blocked: `**Claude needs input from @${{ github.event.comment.user.login }}** - [View job run](JOB RUN URL)` then numbered questions.
+            Remove the "Claude Code is working…" spinner line from the final body.
+
+            ## Task
+            Fix CI check failures on the checked-out PR head branch:
+            1. Run `yarn typecheck`, `yarn lint:errors`, and `yarn test` (capture failures)
+            2. Fix failures with minimal, correct changes - root cause, not symptoms
+            3. Re-run all three until they pass (or stop and ask questions per confidence gate)
+            4. Commit on the PR head branch; push: `git push origin HEAD:${{ steps.pr.outputs.head_ref }}`
+            5. Update **Progress comment** with the summary per format above
+
+            ## Project standards
+            - `.cursor/rules/conventions/public-sdk-inject-config.mdc` - packages never read process.env
+            - `.cursor/rules/conventions/package-manager.mdc` - Yarn 4 workspaces
+            - `.cursor/rules/technologies/typescript.mdc` - avoid `any`
+            - `.cursor/rules/principles.mdc` - fix root cause, not symptoms
+            - `AGENTS.md` and `README.md` - repo commands and architecture
+
+            Do NOT open a new PR. Push to the existing PR head branch only.
+
+          claude_args: |
+            ${{ format('--model {0}', vars.AI_REVIEW_MODEL || 'sonnet') }}
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(yarn:*),Bash(git:*),Bash(gh pr:*),Bash(gh api:*)"
+
+      - name: Finalize progress comment
+        if: always() && steps.progress.outputs.comment_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROGRESS_COMMENT_ID: ${{ steps.progress.outputs.comment_id }}
+          JOB_STATUS: ${{ job.status }}
+          CLAUDE_STEP_OUTCOME: ${{ steps.claude.outcome }}
+          TASK_LABEL: "@claude checks"
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+        run: bash .github/scripts/claude-progress-comment.sh finalize

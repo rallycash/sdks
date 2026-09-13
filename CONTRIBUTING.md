@@ -2,6 +2,8 @@
 
 ## Releases
 
+CI checks and optional Claude review/fix workflows are documented in [`.github/README.md`](.github/README.md).
+
 Package releases are handled by maintainers via Changesets and CI on `main`. Contributors should not need npm publish credentials for day-to-day work.
 
 1. Add a changeset next to the package change: `yarn changeset`

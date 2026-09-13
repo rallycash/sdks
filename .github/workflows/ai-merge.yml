@@ -1,0 +1,198 @@
+name: AI Merge (Claude)
+
+# Comment on a PR: @claude merge [optional instructions]
+# Example: @claude merge prefer our version for conflicts in app/foo.tsx
+# Merges the latest default branch (main) into the PR head branch, resolves conflicts,
+# runs typecheck + tests, and pushes to the PR branch.
+#
+# Setup (GitHub → Settings → Secrets and variables → Actions):
+#   Secret: ANTHROPIC_API_KEY
+#   Variable (optional): AI_MERGE_ENABLED = true
+#   Variable (optional): AI_REVIEW_MODEL (defaults to sonnet; set to override)
+#
+# Note: cannot push to fork head branches with the default GITHUB_TOKEN.
+# Default: resolve merge/check issues without asking. Questions are rare - only for material tradeoffs.
+
+on:
+  issue_comment:
+    types: [created]
+
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  claude-merge:
+    if: >-
+      ${{ vars.AI_MERGE_ENABLED == 'true'
+      && (contains(github.event.comment.body, '@claude merge ') || endsWith(github.event.comment.body, '@claude merge'))
+      && github.event.comment.user.type != 'Bot'
+      && github.event.issue.pull_request != null }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ai-merge-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve PR context
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUM="${{ github.event.issue.number }}"
+          echo "number=$PR_NUM" >> "$GITHUB_OUTPUT"
+
+          HEAD_REF="$(gh pr view "$PR_NUM" --json headRefName -q .headRefName)"
+          echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+
+          IS_CROSS="$(gh pr view "$PR_NUM" --json isCrossRepository -q .isCrossRepository)"
+          echo "is_cross=$IS_CROSS" >> "$GITHUB_OUTPUT"
+
+          DEFAULT_BRANCH="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)"
+          echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Skip fork PRs
+        if: steps.pr.outputs.is_cross == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "${{ steps.pr.outputs.number }}" --body \
+            "⚠️ \`@claude merge\` cannot push to fork head branches with the default \`GITHUB_TOKEN\`. Merge \`${{ steps.pr.outputs.default_branch }}\` locally or enable a PAT with write access."
+          exit 1
+
+      - name: Checkout PR head branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr checkout "${{ steps.pr.outputs.number }}"
+
+      - name: Configure git author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Parse additional instructions
+        id: instructions
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          INSTRUCTIONS=$(printf '%s' "$COMMENT_BODY" | sed -E 's/.*@claude merge\b[[:space:]]*//I' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')
+          {
+            echo "text<<EOF"
+            printf '%s\n' "$INSTRUCTIONS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: yarn
+          cache-dependency-path: yarn.lock
+      - run: yarn install --immutable
+
+      - name: Post Claude progress comment
+        id: progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COMMENT_ID=$(bash .github/scripts/claude-progress-comment.sh post \
+            "${{ steps.pr.outputs.number }}" \
+            "@claude merge for @${{ github.event.comment.user.login }}" \
+            "Merging \`${{ steps.pr.outputs.default_branch }}\` into \`${{ steps.pr.outputs.head_ref }}\`, resolving conflicts, then running typecheck and tests…")
+          echo "comment_id=$COMMENT_ID" >> "$GITHUB_OUTPUT"
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ steps.pr.outputs.number }}
+            PR HEAD BRANCH: ${{ steps.pr.outputs.head_ref }}
+            DEFAULT BRANCH TO MERGE: ${{ steps.pr.outputs.default_branch }}
+            REQUESTED BY: ${{ github.event.comment.user.login }}
+            TRIGGER COMMENT ID: ${{ github.event.comment.id }}
+            PROGRESS COMMENT ID: ${{ steps.progress.outputs.comment_id }}
+            JOB RUN URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TRIGGER COMMENT BODY:
+            ---
+            ${{ github.event.comment.body }}
+            ---
+
+            ## Additional instructions (optional - text after @claude merge)
+            ---
+            ${{ steps.instructions.outputs.text }}
+            ---
+            When non-empty, treat these as mandatory constraints on HOW to merge and resolve conflicts
+            (e.g. "prefer our version for package.json", "do not touch unrelated files").
+            They override default merge behavior when there is a conflict, except you must still:
+            - merge `${{ steps.pr.outputs.default_branch }}` into the PR head branch (not the reverse)
+            - run yarn typecheck, yarn lint:errors, and yarn test before push
+            - push to the existing PR head branch only (no new PR)
+
+            ## When to ask vs proceed (default: proceed)
+            Bias toward action. Resolve merge conflicts and post-merge check failures without asking when choices are mechanical or obvious.
+
+            ONLY pause and ask when conflict resolution requires choosing between **incompatible intended behaviors** you cannot infer.
+
+            Do NOT ask for: duplicate imports, lockfile conflicts, trivial renames, or equivalent implementations.
+
+            When you must ask (should be rare):
+            - Update **Progress comment** with numbered questions (do not post a new comment)
+            - End with: "Reply with answers and re-run \`@claude merge\` to continue."
+            - Do NOT commit, push, or claim merge complete until answered
+            If the trigger comment answers prior questions, proceed immediately.
+
+            ## Progress comment (required)
+            An in-progress comment was posted (PROGRESS COMMENT ID). When you finish - or need user input - UPDATE that same comment. Do not post a separate summary comment.
+
+            `gh api -X PATCH repos/${{ github.repository }}/issues/comments/${{ steps.progress.outputs.comment_id }} -f body="..."`
+
+            Final body format:
+            - Success: `**Claude finished @${{ github.event.comment.user.login }}'s task** - [View job run](JOB RUN URL)` then `---` then summary: merge commit SHA, whether conflicts were resolved, typecheck/test status.
+            - Blocked: `**Claude needs input from @${{ github.event.comment.user.login }}** - [View job run](JOB RUN URL)` then numbered questions.
+            Remove the "Claude Code is working…" spinner line from the final body.
+
+            Merge the latest `${{ steps.pr.outputs.default_branch }}` into the current PR head branch.
+
+            ## Steps
+            1. `git fetch origin ${{ steps.pr.outputs.default_branch }}`
+            2. `git merge origin/${{ steps.pr.outputs.default_branch }}` into the checked-out PR head branch
+            3. If merge conflicts occur, resolve them:
+               - Preserve the PR's intended changes
+               - Incorporate upstream updates from `${{ steps.pr.outputs.default_branch }}`
+               - Do not revert unrelated main changes or expand scope beyond conflict resolution
+            4. After merge (and any conflict fixes), run:
+               - yarn typecheck
+               - yarn lint:errors
+               - yarn test
+               Fix failures caused by the merge before committing.
+            5. Commit the merge (and conflict resolutions if any) on the PR head branch
+            6. `git push origin HEAD:${{ steps.pr.outputs.head_ref }}` and verify the remote updated
+            7. Update **Progress comment** with the summary per format above
+
+            Do NOT open a new PR. Push directly to the existing PR head branch only.
+            Do NOT merge the PR into `${{ steps.pr.outputs.default_branch }}` - only merge `${{ steps.pr.outputs.default_branch }}` into this branch.
+
+          claude_args: |
+            ${{ format('--model {0}', vars.AI_REVIEW_MODEL || 'sonnet') }}
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(yarn:*),Bash(git:*),Bash(gh pr:*),Bash(gh api:*)"
+
+      - name: Finalize progress comment
+        if: always() && steps.progress.outputs.comment_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROGRESS_COMMENT_ID: ${{ steps.progress.outputs.comment_id }}
+          JOB_STATUS: ${{ job.status }}
+          CLAUDE_STEP_OUTCOME: ${{ steps.claude.outcome }}
+          TASK_LABEL: "@claude merge"
+          REQUESTED_BY: ${{ github.event.comment.user.login }}
+        run: bash .github/scripts/claude-progress-comment.sh finalize
