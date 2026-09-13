@@ -4,14 +4,18 @@ Class-based swap client. Inject quote, chain, and wallet transports. The library
 
 ```ts
 import {
-  MockQuoteTransport,
+  RelayQuoteTransport,
   Sendy,
+  ZeroExQuoteTransport,
   createEvmChainTransport,
   createEvmWalletTransport,
 } from '@rallycash/sendy'
 
 const sendy = new Sendy({
-  quoters: [new MockQuoteTransport()],
+  quoters: [
+    new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
+    new RelayQuoteTransport({ apiKey: relayApiKey }),
+  ],
   chains: [createEvmChainTransport({ chainId: 8453, publicClient })],
   hooks: {
     onSubmitted: ({ hash }) => persistSubmitted(hash),
@@ -23,6 +27,7 @@ const quote = await sendy.quote({
   tokenIn: { chainId: 8453, address: usdc, decimals: 6 },
   tokenOut: { chainId: 8453, address: weth, decimals: 18 },
   amountIn: 1_000_000n,
+  taker: wallet.address,
 })
 
 const swap = await sendy.send({
@@ -33,4 +38,8 @@ const swap = await sendy.send({
 await swap.waitForResult()
 ```
 
-`createEvmChainTransport` / `createEvmWalletTransport` wrap viem-like clients. Real aggregators (0x, Relay, Jupiter) are follow-up transports that implement `QuoteTransport`.
+- `ZeroExQuoteTransport` - same-chain EVM via `GET /swap/allowance-holder/quote`
+- `RelayQuoteTransport` - cross-chain (optional same-chain) via `POST /quote/v2` and fill poll on `GET /intents/status/v3`
+- Host apps pass API keys. Do not ship aggregator keys to the browser unless that is intentional.
+
+`createEvmChainTransport` / `createEvmWalletTransport` wrap viem-like clients.

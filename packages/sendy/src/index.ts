@@ -8,9 +8,20 @@ export {
   SendyNoQuoterError,
   SendyNoWalletError,
   SendyQuoteError,
+  SendyTransportError,
   SendyWalletMismatchError,
 } from './errors.js'
 export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
+export { RelayQuoteTransport, RELAY_API_BASE_URL } from './quote/RelayQuoteTransport.js'
+export type {
+  RelayAppFee,
+  RelayQuoteTransportConfig,
+} from './quote/RelayQuoteTransport.js'
+export { ZeroExQuoteTransport, ZEROEX_API_BASE_URL } from './quote/ZeroExQuoteTransport.js'
+export type {
+  ZeroExQuoteTransportConfig,
+  ZeroExSwapFee,
+} from './quote/ZeroExQuoteTransport.js'
 export { Sendy } from './Sendy.js'
 export type {
   ChainTransport,

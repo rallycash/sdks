@@ -49,3 +49,13 @@ export class SendyWalletMismatchError extends Error {
     this.name = 'SendyWalletMismatchError'
   }
 }
+
+export class SendyTransportError extends Error {
+  readonly source: string
+
+  constructor(source: string, message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = 'SendyTransportError'
+    this.source = source
+  }
+}
