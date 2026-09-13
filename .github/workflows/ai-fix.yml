@@ -1,0 +1,238 @@
+name: AI Fix (Claude)
+
+# Reply on a PR comment thread with: @claude fix [optional instructions]
+# Example: @claude fix apply the rename but skip the migration change
+# Fixes ONLY that comment thread and opens a stacked PR targeting the original PR's head branch.
+# Fork PRs: stacked PR is opened on the fork repo (headRefName lives there, not on upstream).
+# Note: pushing to fork head branches may require a PAT - default GITHUB_TOKEN is limited on forks.
+#
+# Setup (GitHub → Settings → Secrets and variables → Actions):
+#   Secret: ANTHROPIC_API_KEY
+#   Variable (optional): AI_FIX_ENABLED = true
+#   Merge main into PR: comment `@claude merge` on the PR (see ai-merge.yml, AI_MERGE_ENABLED)
+#   Fix CI failures: comment `@claude checks` on the PR (see ai-checks.yml, AI_CHECKS_ENABLED)
+#   Variable (optional): AI_REVIEW_MODEL (defaults to sonnet; set to override)
+#   Secret (optional): FORK_PUSH_PAT - required for @claude fix on cross-repository (fork) PRs
+# Default: fix straightforward feedback without asking. Questions are rare - only for material tradeoffs.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  claude-fix:
+    if: >-
+      ${{ vars.AI_FIX_ENABLED == 'true'
+      && (contains(github.event.comment.body, '@claude fix ') || endsWith(github.event.comment.body, '@claude fix'))
+      && github.event.comment.user.type != 'Bot'
+      && (
+        github.event_name == 'pull_request_review_comment'
+        || (
+          github.event_name == 'issue_comment'
+          && github.event.issue.pull_request != null
+        )
+      ) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ai-fix-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event.comment.id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve PR context
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request_review_comment" ]; then
+            echo "number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+            PR_NUM="${{ github.event.pull_request.number }}"
+          else
+            echo "number=${{ github.event.issue.number }}" >> "$GITHUB_OUTPUT"
+            PR_NUM="${{ github.event.issue.number }}"
+          fi
+
+          PR_JSON="$(gh pr view "$PR_NUM" --json headRefName,headLabel,isCrossRepository,headRepository,baseRepository)"
+          HEAD_REF="$(printf '%s' "$PR_JSON" | jq -r '.headRefName')"
+          IS_CROSS="$(printf '%s' "$PR_JSON" | jq -r '.isCrossRepository')"
+          HEAD_LABEL="$(printf '%s' "$PR_JSON" | jq -r '.headLabel')"
+          HEAD_REPO="$(printf '%s' "$PR_JSON" | jq -r '.headRepository.nameWithOwner')"
+          BASE_REPO="$(printf '%s' "$PR_JSON" | jq -r '.baseRepository.nameWithOwner')"
+
+          if [ "$IS_CROSS" = "true" ]; then
+            STACKED_PR_REPO="$HEAD_REPO"
+          else
+            STACKED_PR_REPO="$BASE_REPO"
+          fi
+
+          echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+          echo "head_label=$HEAD_LABEL" >> "$GITHUB_OUTPUT"
+          echo "is_cross=$IS_CROSS" >> "$GITHUB_OUTPUT"
+          echo "stacked_pr_repo=$STACKED_PR_REPO" >> "$GITHUB_OUTPUT"
+          echo "stacked_pr_base=$HEAD_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout PR head branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr checkout "${{ steps.pr.outputs.number }}"
+
+      - name: Skip fork PRs without push credentials
+        if: steps.pr.outputs.is_cross == 'true'
+        env:
+          FORK_PUSH_PAT: ${{ secrets.FORK_PUSH_PAT }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$FORK_PUSH_PAT" ]; then
+            gh issue comment "${{ steps.pr.outputs.number }}" --body \
+              "⚠️ @${{ github.event.comment.user.login }} - \`@claude fix\` on fork PRs requires a \`FORK_PUSH_PAT\` secret with write access to the fork. Without it, stacked fix PRs cannot be pushed."
+            exit 1
+          fi
+
+      - name: Configure fork push remote
+        if: steps.pr.outputs.is_cross == 'true'
+        env:
+          FORK_PUSH_PAT: ${{ secrets.FORK_PUSH_PAT }}
+        run: |
+          git remote remove fork 2>/dev/null || true
+          git remote add fork "https://x-access-token:${FORK_PUSH_PAT}@github.com/${{ steps.pr.outputs.stacked_pr_repo }}.git"
+          git fetch fork "${{ steps.pr.outputs.head_ref }}"
+
+      - name: Parse additional instructions
+        id: instructions
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          INSTRUCTIONS=$(printf '%s' "$COMMENT_BODY" | sed -E 's/.*@claude fix\b[[:space:]]*//I' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')
+          {
+            echo "text<<EOF"
+            printf '%s\n' "$INSTRUCTIONS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: yarn
+          cache-dependency-path: yarn.lock
+      - run: yarn install --immutable
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          branch_prefix: claude/fix-pr-${{ steps.pr.outputs.number }}-comment-${{ github.event.comment.id }}-
+          track_progress: true
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ steps.pr.outputs.number }}
+            ORIGINAL PR HEAD: ${{ steps.pr.outputs.head_label }} (branch: ${{ steps.pr.outputs.head_ref }})
+            IS_CROSS_REPOSITORY PR: ${{ steps.pr.outputs.is_cross }}
+            STACKED PR REPO: ${{ steps.pr.outputs.stacked_pr_repo }}
+            STACKED PR BASE BRANCH: ${{ steps.pr.outputs.stacked_pr_base }}
+            TRIGGER EVENT: ${{ github.event_name }}
+            TRIGGER COMMENT ID: ${{ github.event.comment.id }}
+            TRIGGER COMMENT AUTHOR: ${{ github.event.comment.user.login }}
+            TRIGGER COMMENT BODY:
+            ---
+            ${{ github.event.comment.body }}
+            ---
+
+            ## Additional instructions (optional - text after @claude fix)
+            ---
+            ${{ steps.instructions.outputs.text }}
+            ---
+            When non-empty, treat these as mandatory constraints on HOW to fix within the thread scope
+            (e.g. "only do A and B, not C", "skip migration changes", "prefer minimal diff").
+            They override default fix behavior when there is a conflict, except you must still:
+            - stay within the single comment thread scope below
+            - run yarn typecheck, yarn lint:errors, and yarn test before push
+            - open a stacked PR (never push to the original PR head branch)
+
+            ## When to ask vs proceed (default: proceed)
+            Bias toward action. For minor or straightforward thread feedback, implement the best fix without asking.
+            If several approaches exist but tradeoffs are not material (style, equivalent patterns, local preference), pick the idiomatic/minimal one and proceed.
+
+            ONLY pause and ask when a decision has material product, security, or behavioral impact AND you cannot infer the right choice from code + this thread. Examples:
+            - Fix requires a lasting API/contract change not implied by the comment
+            - Thread feedback is genuinely ambiguous between incompatible behaviors (not naming/style)
+
+            Do NOT ask for: obvious fixes, minor nits, equivalent refactors, or "just to be safe."
+
+            When you must ask (should be rare - most runs should not ask):
+            - Reply per **Reply to trigger comment** below
+            - Numbered questions, end with: "Reply with answers and re-run \`@claude fix\` to continue."
+            - Do NOT commit, push, or open a PR until answered
+            If the trigger comment answers prior questions, proceed immediately.
+
+            ## Reply to trigger comment (required when asking)
+            Inline review thread (PATH is not `none`): post in-thread via create review comment with `in_reply_to` - NOT `repos/.../pulls/comments` (that path is list/get only):
+            `gh api repos/${{ github.repository }}/pulls/${{ steps.pr.outputs.number }}/comments -f body="..." -F in_reply_to=${{ github.event.comment.id }}`
+
+            PR conversation (PATH is `none`): quote the trigger and @mention the requester:
+            `gh api repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments -f body="> @${{ github.event.comment.user.login }}: <first line of trigger>
+
+            @${{ github.event.comment.user.login }}
+
+            <your message>"`
+
+            ## Scope (strict - single comment thread only)
+            You must fix ONLY the feedback in the comment thread where @claude fix was posted.
+            - TRIGGER EVENT: ${{ github.event_name }} (`issue_comment` uses issues API; `pull_request_review_comment` uses pulls/comments API - do not mix them)
+            - Trigger comment ID: ${{ github.event.comment.id }}
+            - Do NOT read, summarize, or fix any other PR review comments or conversation comments.
+            - Do NOT expand scope beyond what this thread describes.
+            - If TRIGGER COMMENT BODY is only "@claude fix" (or similar) and IN_REPLY_TO_ID is set, fetch the parent review comment with:
+              `gh api repos/${{ github.repository }}/pulls/comments/${{ github.event.comment.in_reply_to_id }}`
+              and treat THAT parent comment as the sole scope.
+            - If this is an inline review comment (see metadata below), only change code related to that feedback.
+
+            Inline review metadata (empty for top-level PR comments):
+            - IN_REPLY_TO_ID: ${{ github.event.comment.in_reply_to_id || 'none' }}
+            - PATH: ${{ github.event.comment.path || 'none' }}
+            - LINE: ${{ github.event.comment.line || 'none' }}
+            - DIFF_HUNK: ${{ github.event.comment.diff_hunk || 'none' }}
+
+            ## Project standards
+            - `.cursor/rules/conventions/public-sdk-inject-config.mdc` - packages never read process.env
+            - `.cursor/rules/conventions/package-manager.mdc` - Yarn 4 workspaces
+            - `.cursor/rules/technologies/typescript.mdc` - avoid `any`
+            - `.cursor/rules/principles.mdc` - fix root cause, not symptoms
+            - `AGENTS.md` and `README.md` - repo commands and architecture
+
+            ## Validation (required before push)
+            1. yarn typecheck
+            2. yarn lint:errors
+            3. yarn test
+            Fix failures before committing. Do not push if any fail.
+
+            ## Git / PR (stacked)
+            1. Create a new branch (prefix claude/fix-pr-${{ steps.pr.outputs.number }}-comment-${{ github.event.comment.id }}-)
+            2. Commit only scoped changes
+            3. Push the fix branch to the repo that owns the original PR head:
+               - Same-repo PR (IS_CROSS_REPOSITORY PR = false): `git push -u origin HEAD`
+               - Fork PR (IS_CROSS_REPOSITORY PR = true): `git push -u fork HEAD` (remote `fork` → STACKED PR REPO)
+               Verify the branch exists on the remote before opening the stacked PR.
+            4. Open a stacked PR on STACKED PR REPO with base STACKED PR BASE BRANCH (not main):
+               `gh pr create --repo "${{ steps.pr.outputs.stacked_pr_repo }}" --base "${{ steps.pr.outputs.stacked_pr_base }}" --head <your-branch> --title "..." --body "..."`
+               Do NOT use `--base` on ${{ github.repository }} for fork PRs - headRefName often exists only on the fork.
+            5. In the PR body link the original PR #${{ steps.pr.outputs.number }} and this comment thread
+            6. Comment on the original PR #${{ steps.pr.outputs.number }} (upstream) with the new stacked PR link
+
+            Do not push to the original PR head branch directly.
+            If fork push fails (GITHUB_TOKEN cannot write to forks), comment on the upstream PR explaining that a PAT is required.
+
+          claude_args: |
+            ${{ format('--model {0}', vars.AI_REVIEW_MODEL || 'sonnet') }}
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(yarn:*),Bash(git:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh issue comment:*)"

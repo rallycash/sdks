@@ -39,6 +39,7 @@ yarn
 yarn build        # build all packages
 yarn typecheck    # typecheck all packages
 yarn lint         # Biome lint under packages/
+yarn lint:errors  # Biome errors only (CI)
 yarn test         # test all packages
 ```
 

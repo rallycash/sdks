@@ -1,0 +1,194 @@
+name: AI Review (Claude)
+
+# Opt-in only - does NOT auto-run on every PR. Triggers when:
+#   1. PR body contains `@claude review` on opened / reopened / ready_for_review / edited
+#   2. PR comment: `@claude review [optional instructions]`
+#
+# Setup (GitHub → Settings → Secrets and variables → Actions):
+#   Secret: ANTHROPIC_API_KEY
+#   Variable (optional): AI_REVIEW_ENABLED = true   (omit/false to skip)
+#   Variable (optional): AI_REVIEW_MODEL (defaults to sonnet; set to override)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, edited]
+  issue_comment:
+    types: [created]
+
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  claude-review:
+    if: >-
+      ${{ vars.AI_REVIEW_ENABLED == 'true'
+      && (
+        (
+          github.event_name == 'pull_request'
+          && github.event.pull_request.draft == false
+          && contains(github.event.pull_request.body, '@claude review')
+        )
+        || (
+          github.event_name == 'issue_comment'
+          && (contains(github.event.comment.body, '@claude review ') || endsWith(github.event.comment.body, '@claude review'))
+          && github.event.comment.user.type != 'Bot'
+          && github.event.issue.pull_request != null
+        )
+      ) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
+
+      - name: Resolve review context
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            INSTRUCTIONS=$(printf '%s' "$PR_BODY" | grep -i '@claude review' | head -1 | sed -E 's/.*@claude review\b[[:space:]]*//I' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')
+            echo "pr_number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+            echo "head_ref=${{ github.event.pull_request.head.ref }}" >> "$GITHUB_OUTPUT"
+            echo "base_ref=${{ github.event.pull_request.base.ref }}" >> "$GITHUB_OUTPUT"
+            echo "progress_heading=Reviewing PR #${{ github.event.pull_request.number }} (@claude review in body)" >> "$GITHUB_OUTPUT"
+            echo "task_label=PR review #${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+            echo "finalize_summary_prefix=Claude finished reviewing PR #${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+            echo "requested_by=PR body (@claude review)" >> "$GITHUB_OUTPUT"
+            echo "trigger_comment_id=" >> "$GITHUB_OUTPUT"
+            echo "trigger_comment_body=" >> "$GITHUB_OUTPUT"
+            {
+              echo "instructions<<EOF"
+              printf '%s\n' "$INSTRUCTIONS"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            PR_NUM="${{ github.event.issue.number }}"
+            HEAD_REF="$(gh pr view "$PR_NUM" --json headRefName -q .headRefName)"
+            BASE_REF="$(gh pr view "$PR_NUM" --json baseRefName -q .baseRefName)"
+            INSTRUCTIONS=$(printf '%s' "$COMMENT_BODY" | sed -E 's/.*@claude review\b[[:space:]]*//I' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')
+            echo "pr_number=$PR_NUM" >> "$GITHUB_OUTPUT"
+            echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+            echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+            echo "progress_heading=@claude review for @${{ github.event.comment.user.login }}" >> "$GITHUB_OUTPUT"
+            echo "task_label=@claude review" >> "$GITHUB_OUTPUT"
+            echo "finalize_summary_prefix=Claude finished @${{ github.event.comment.user.login }}'s review" >> "$GITHUB_OUTPUT"
+            echo "requested_by=${{ github.event.comment.user.login }}" >> "$GITHUB_OUTPUT"
+            echo "trigger_comment_id=${{ github.event.comment.id }}" >> "$GITHUB_OUTPUT"
+            {
+              echo "trigger_comment_body<<EOF"
+              printf '%s\n' "$COMMENT_BODY"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "instructions<<EOF"
+              printf '%s\n' "$INSTRUCTIONS"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout PR head branch
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr checkout "${{ steps.context.outputs.pr_number }}"
+
+      - name: Post Claude progress comment
+        id: progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COMMENT_ID=$(bash .github/scripts/claude-progress-comment.sh post \
+            "${{ steps.context.outputs.pr_number }}" \
+            "${{ steps.context.outputs.progress_heading }}" \
+            "Reading the diff on \`${{ steps.context.outputs.head_ref }}\` and posting inline findings…")
+          echo "comment_id=$COMMENT_ID" >> "$GITHUB_OUTPUT"
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          exclude_comments_by_actor: "claude[bot],github-actions[bot],cursor[bot]"
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ steps.context.outputs.pr_number }}
+            BASE: ${{ steps.context.outputs.base_ref }}
+            HEAD: ${{ steps.context.outputs.head_ref }}
+            REQUESTED BY: ${{ steps.context.outputs.requested_by || 'PR body (@claude review)' }}
+            TRIGGER COMMENT ID: ${{ steps.context.outputs.trigger_comment_id }}
+            PROGRESS COMMENT ID: ${{ steps.progress.outputs.comment_id }}
+            JOB RUN URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TRIGGER COMMENT BODY:
+            ---
+            ${{ steps.context.outputs.trigger_comment_body }}
+            ---
+
+            ## Additional instructions (mandatory when non-empty - text after @claude review)
+            ---
+            ${{ steps.context.outputs.instructions }}
+            ---
+            When non-empty, follow these as the primary review scope and constraints.
+            If empty, perform the full default review below.
+
+            Perform an exhaustive senior-engineer review of this pull request in a single pass.
+            The PR branch is checked out. Prefer `gh pr view --json files,additions,deletions` then
+            `gh pr diff` (no pipes/subshells - those are denied). Inspect changed files with Read/Glob/Grep.
+
+            ## When to ask vs proceed (default: review fully, ask rarely)
+            Post findings confidently for clear bugs, security issues, and performance problems.
+
+            ONLY add questions when a finding hinges on a key tradeoff you cannot resolve from the diff.
+            Do NOT post CRITICAL/HIGH for speculative issues - downgrade or omit instead of asking.
+
+            ## Progress comment (required)
+            An in-progress comment was posted (PROGRESS COMMENT ID). After posting inline review comments, UPDATE that same comment with the review summary. Do not post a separate `gh pr comment` summary.
+
+            `gh api -X PATCH repos/${{ github.repository }}/issues/comments/${{ steps.progress.outputs.comment_id }} -f body="..."`
+
+            Final body format:
+            `**${{ steps.context.outputs.finalize_summary_prefix }}** - [View job run](JOB RUN URL)` then `---` then severity counts (CRITICAL/HIGH/MEDIUM/LOW) and a "merge blockers" list (CRITICAL/HIGH only). Remove the spinner line from the final body.
+
+            ## Project standards (read before reviewing)
+            - `.cursor/rules/conventions/public-sdk-inject-config.mdc` - packages never read process.env
+            - `.cursor/rules/conventions/package-manager.mdc` - Yarn 4 workspaces
+            - `.cursor/rules/technologies/typescript.mdc` - avoid `any`
+            - `.cursor/rules/principles.mdc` - fix root cause, not symptoms
+            - `AGENTS.md` and `README.md` - repo commands and architecture
+
+            ## Review focus
+            - Public SDK inject-on-init: no process.env, no Infisical, no Node-only imports in packages/
+            - Quote / chain / wallet transport boundaries and isomorphic web+server use
+            - Aggregator HTTP parsing (0x, Relay): request ids, origin tx extraction, fill polling
+            - API key leakage in browser-facing examples
+            - Yarn workspace exports, Changesets, and CI
+
+            ## Output rules
+            - Skip nitpicks already enforced by lint/typecheck (`yarn lint:errors`, `yarn typecheck`)
+            - No praise or filler. One inline comment per distinct issue.
+            - Severity on each finding: CRITICAL | HIGH | MEDIUM | LOW
+            - Use `mcp__github_inline_comment__create_inline_comment` with `confirmed: true` for code-specific issues
+            - Do not push commits or modify the branch - review only
+
+          claude_args: |
+            ${{ format('--model {0}', vars.AI_REVIEW_MODEL || 'sonnet') }}
+            --allowedTools "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr:*),Bash(gh api:*)"
+
+      - name: Finalize progress comment
+        if: always() && steps.progress.outputs.comment_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROGRESS_COMMENT_ID: ${{ steps.progress.outputs.comment_id }}
+          JOB_STATUS: ${{ job.status }}
+          CLAUDE_STEP_OUTCOME: ${{ steps.claude.outcome }}
+          TASK_LABEL: ${{ steps.context.outputs.task_label }}
+          REQUESTED_BY: ${{ steps.context.outputs.requested_by }}
+        run: bash .github/scripts/claude-progress-comment.sh finalize
