@@ -8,7 +8,7 @@ GitHub: [`rallycash/sdks`](https://github.com/rallycash/sdks).
 
 | Package | Description |
 |---------|-------------|
-| [`@rallycash/sendy`](packages/sendy) | Inject-on-init swap SDK |
+| [`@rallycash/sendy`](packages/sendy) | Class-based swap client with quote, chain, and wallet transports |
 
 ## Install
 

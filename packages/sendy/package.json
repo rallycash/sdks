@@ -27,6 +27,14 @@
   "publishConfig": {
     "access": "public"
   },
+  "peerDependencies": {
+    "viem": ">=2"
+  },
+  "peerDependenciesMeta": {
+    "viem": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">=20"
   }
