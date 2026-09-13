@@ -1,0 +1,12 @@
+---
+description: Edit in the open Cursor workspace; ask before sibling worktrees
+alwaysApply: true
+---
+
+# Work in the active Cursor workspace
+
+Edit under the workspace folder(s) open in this Cursor window. Run commands with `cwd` set there. Commit and PR from that checkout unless the user says otherwise.
+
+Ask first before `git worktree add` into a sibling path, switching the IDE folder, or implementing in a hidden checkout.
+
+Do not steal another slot’s primary `sdks-N/sdks` path for PR babysitting.

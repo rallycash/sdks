@@ -1,0 +1,9 @@
+# AGENTS.md
+
+Rally Cash public SDKs monorepo. GitHub: `rallycash/sdks`. Packages live in `packages/*` and publish as `@rallycash/<name>`.
+
+- **Yarn** from Corepack. No npm. No `package-lock.json`. Root scripts use `yarn workspaces foreach`.
+- **Inject on init.** Every public package takes config on `createX({ ... })` or explicit args. Never `process.env` in `packages/**` runtime source.
+- **Numbered slots:** `~/Code/sdks/sdks-N/sdks`. This checkout may still live at `~/Code/sendy/sendy-3/sendy` until the folder is moved. Do not steal another slot’s primary path. `workspace-N` is local-only.
+- **PRs:** `git` + `gh`, emoji conventional titles. Label `sdks -> <title> #<number>`. Never merge unless asked.
+- Host apps (Chance, Rally) own env loading. This repo is libraries only.

@@ -1,0 +1,34 @@
+---
+description: Public SDKs inject config on create - never read process.env in packages/
+alwaysApply: true
+---
+
+# Public SDK: inject on init
+
+**Every package under `packages/` is a public library.** It must stay usable from Chance, Rally, and third parties with different env shapes.
+
+## Rules
+
+1. **Never** read `process.env` / `Deno.env` / `import.meta.env` in runtime source under `packages/**`
+2. **Never** add `getXFromEnv()` helpers
+3. **Never** import Infisical, dotenv, or app-specific env modules
+4. **Do** take all config on `createX({ ... })` (or explicit function args)
+5. **Do** keep pure parsers that take `string | undefined` - the **host app** passes `process.env.FOO`
+6. RPC clients, signers, routers, fee recipients, and chain ids are injected - not discovered from the environment
+
+```typescript
+// BAD
+export function createSendy() {
+  return { rpcUrl: process.env.RPC_URL }
+}
+
+// GOOD
+export function createSendy(config: { evm?: { rpcUrl: string; chainId: number } }) {
+  return { evm: config.evm }
+}
+
+// GOOD - host app
+createSendy({ evm: { rpcUrl: process.env.RPC_URL ?? '', chainId: 1 } })
+```
+
+Before merging: `rg 'process\\.env' packages/` should return **no matches** in runtime source (comments are fine).

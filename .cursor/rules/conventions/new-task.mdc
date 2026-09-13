@@ -1,0 +1,14 @@
+---
+description: /newTask - description starts a branch from workspace-N; empty resets to workspace-N
+alwaysApply: false
+---
+
+# New task (`/newTask`)
+
+Follow [`.cursor/commands/newTask.md`](../../commands/newTask.md).
+
+- Fetch latest `main` first (`origin`)
+- With a description: WIP gate → sync `workspace-N` to `origin/main` → `checkout -b feat/<slug>`
+- No description: WIP gate → return to `workspace-N` synced to `main` → ask what’s next
+
+Never checkout `main` in a numbered slot when `main` is already checked out elsewhere. Never push `workspace-N`.

@@ -1,0 +1,17 @@
+---
+description: TypeScript only; avoid any
+globs: "**/*.{ts,tsx}"
+alwaysApply: true
+---
+
+# TypeScript
+
+Use TypeScript (`.ts` / `.tsx`) unless the user asks otherwise.
+
+**Avoid `any`.** Prefer inferred types, unions, generics, or `unknown` with narrowing.
+
+When you hit an error: fix the code, fix the types, or add a minimal type. Do not `as any` to silence it.
+
+Rare `any` needs a comment (why) and a TODO to replace it. Limit the scope.
+
+Public SDK exports must have explicit types on `createSendy` and other entrypoints.

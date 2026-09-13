@@ -1,0 +1,17 @@
+---
+description: Always use hyphen "-" instead of em dash
+alwaysApply: true
+---
+
+# No em dashes
+
+**Always use a hyphen `-`, never an em dash `—`.**
+
+Applies to all agent-written text: code comments, UI copy, docs, commit messages, PR titles/bodies, and chat replies.
+
+```text
+❌ BAD: sentence — clause (em dash)
+✅ GOOD: sentence - clause (hyphen)
+```
+
+Do not substitute en dashes (`–`) either; use `-`.

@@ -1,0 +1,16 @@
+---
+description: PR title and description conventions (git + gh, emoji prefix)
+alwaysApply: true
+---
+
+# Pull Request Conventions
+
+Use `git` + [`gh`](https://cli.github.com/) for branches, pushes, and PRs - not Graphite (`gt`).
+
+- Every PR has a title and description unless the user skips one
+- Title: emoji + conventional commit (`✨ feat: ...`, `🐛 fix: ...`, `🧹 chore: ...`)
+- Body: `## Summary` (1-3 bullets) and `## Test plan` (checklist)
+- Never push to `main` by default; never merge unless the user explicitly asks
+- After push, include a clickable PR link labeled `sdks -> <title> #<number>`
+
+Repo: `rallycash/sdks`. Remote: `origin`.

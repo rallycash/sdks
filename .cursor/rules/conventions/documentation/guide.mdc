@@ -1,0 +1,14 @@
+---
+description: Prefer self-documenting code; rare comments; rare READMEs
+alwaysApply: true
+---
+
+# Documentation
+
+Names, types, and folder structure are the docs. Comments are rare.
+
+Comment only for workarounds, non-obvious constraints, or deviations from convention. Do not comment what the code already says. No commented-out code. No section banners.
+
+The repo root `README.md` is required. Do not add READMEs for utils, one-off scripts, or individual components. Scripts get a header comment (what, how to run, required config) - not a README.
+
+If a function has a comment, use JSDoc with `@description`. Most functions should have no comment.

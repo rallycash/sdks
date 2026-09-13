@@ -1,0 +1,22 @@
+---
+description: Yarn only - no npm, no package-lock.json
+alwaysApply: true
+---
+
+# Package Manager: Yarn
+
+This project uses **yarn**. Always use yarn commands instead of npm.
+
+| Don't | Use |
+|---|---|
+| `npm install` | `yarn` or `yarn install` |
+| `npm install <pkg>` | `yarn add <pkg>` |
+| `npm install -D <pkg>` | `yarn add -D <pkg>` |
+| `npm uninstall <pkg>` | `yarn remove <pkg>` |
+| `npm run <script>` | `yarn <script>` |
+| `npm test` | `yarn test` |
+| `npm ci` | `yarn install --frozen-lockfile` |
+
+Root scripts (`yarn build`, `yarn test`, `yarn typecheck`) run across `packages/*` via `yarn workspaces foreach`. Target one package with `yarn workspace @rallycash/<name> <script>`.
+
+Never commit `package-lock.json`. If you see one, delete it and run `yarn`.
