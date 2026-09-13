@@ -1,12 +1,34 @@
-export { createSendy } from './createSendy.js'
-export { SendyConfigError, SendyNotImplementedError } from './errors.js'
+export { createEvmChainTransport } from './evm/createEvmChainTransport.js'
+export type { EvmPublicClientLike } from './evm/createEvmChainTransport.js'
+export { createEvmWalletTransport } from './evm/createEvmWalletTransport.js'
+export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
+export {
+  SendyConfigError,
+  SendyNoChainError,
+  SendyNoQuoterError,
+  SendyNoWalletError,
+  SendyQuoteError,
+  SendyWalletMismatchError,
+} from './errors.js'
+export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
+export { Sendy } from './Sendy.js'
 export type {
-  Sendy,
+  ChainTransport,
+  CrossChainQuote,
+  EvmPreparedTx,
+  ExecutedSwap,
+  PreparedTx,
+  Quote,
+  QuoteRequest,
+  QuoteTransport,
+  SameChainQuote,
+  SendInput,
   SendyConfig,
-  SendyEvmConfig,
-  SendyQuote,
-  SendyQuoteInput,
-  SendySendInput,
-  SendySendResult,
-  SendySolanaConfig,
+  SvmPreparedTx,
+  SwapHooks,
+  SwapResult,
+  TokenRef,
+  TxReceipt,
+  Vm,
+  WalletTransport,
 } from './types.js'

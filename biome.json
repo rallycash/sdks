@@ -25,6 +25,6 @@
     }
   },
   "files": {
-    "includes": ["packages/**/*.ts"]
+    "includes": ["packages/**/*.ts", "!packages/**/dist"]
   }
 }

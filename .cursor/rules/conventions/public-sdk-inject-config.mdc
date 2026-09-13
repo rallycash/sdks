@@ -12,7 +12,7 @@ alwaysApply: true
 1. **Never** read `process.env` / `Deno.env` / `import.meta.env` in runtime source under `packages/**`
 2. **Never** add `getXFromEnv()` helpers
 3. **Never** import Infisical, dotenv, or app-specific env modules
-4. **Do** take all config on `createX({ ... })` (or explicit function args)
+4. **Do** take all config on construction (`new Sendy({ ... })`) or explicit function args
 5. **Do** keep pure parsers that take `string | undefined` - the **host app** passes `process.env.FOO`
 6. RPC clients, signers, routers, fee recipients, and chain ids are injected - not discovered from the environment
 
@@ -23,12 +23,16 @@ export function createSendy() {
 }
 
 // GOOD
-export function createSendy(config: { evm?: { rpcUrl: string; chainId: number } }) {
-  return { evm: config.evm }
-}
+new Sendy({
+  quoters,
+  chains: [createEvmChainTransport({ chainId: 8453, publicClient })],
+})
 
-// GOOD - host app
-createSendy({ evm: { rpcUrl: process.env.RPC_URL ?? '', chainId: 1 } })
+// GOOD - host app builds the public client
+createEvmChainTransport({
+  chainId: 8453,
+  publicClient: createPublicClient({ transport: http(process.env.RPC_URL ?? '') }),
+})
 ```
 
 Before merging: `rg 'process\\.env' packages/` should return **no matches** in runtime source (comments are fine).

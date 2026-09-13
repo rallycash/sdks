@@ -612,6 +612,11 @@ __metadata:
 "@rallycash/sendy@workspace:packages/sendy":
   version: 0.0.0-use.local
   resolution: "@rallycash/sendy@workspace:packages/sendy"
+  peerDependencies:
+    viem: ">=2"
+  peerDependenciesMeta:
+    viem:
+      optional: true
   languageName: unknown
   linkType: soft
 
