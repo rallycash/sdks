@@ -1,6 +1,6 @@
 {
   "name": "@rallycash/sendy",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Inject-on-init swap SDK",
   "license": "MIT",
   "type": "module",
