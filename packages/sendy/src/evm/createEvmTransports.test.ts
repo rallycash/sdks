@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SendyConfigError, SendyWalletMismatchError } from '../errors.js'
 import { createEvmChainTransport } from './createEvmChainTransport.js'
 import { createEvmWalletTransport } from './createEvmWalletTransport.js'
+import { createRemoteEvmWalletTransport } from './createRemoteEvmWalletTransport.js'
 
 describe('createEvmChainTransport', () => {
   it('waits through the injected public client', async () => {
@@ -84,6 +85,52 @@ describe('createEvmWalletTransport', () => {
 
     await expect(
       wallet.send({ vm: 'svm', chainId: 8453, serialized: 'bytes' }),
+    ).rejects.toBeInstanceOf(SendyWalletMismatchError)
+  })
+})
+
+describe('createRemoteEvmWalletTransport', () => {
+  it('forwards the prepared transaction to the injected sender', async () => {
+    const sendTransaction = vi.fn(async () => ({ hash: '0xremote' }))
+    const wallet = createRemoteEvmWalletTransport({
+      chainId: 8453,
+      address: '0xfrom',
+      sendTransaction,
+    })
+
+    const result = await wallet.send({
+      vm: 'evm',
+      chainId: 8453,
+      to: '0xto',
+      data: '0xdead',
+      value: 2n,
+    })
+
+    expect(result.hash).toBe('0xremote')
+    expect(sendTransaction).toHaveBeenCalledWith({
+      to: '0xto',
+      data: '0xdead',
+      value: 2n,
+      chainId: 8453,
+    })
+  })
+
+  it('rejects a chain mismatch and an empty address', async () => {
+    expect(() =>
+      createRemoteEvmWalletTransport({
+        chainId: 8453,
+        address: '  ',
+        sendTransaction: async () => ({ hash: '0x1' }),
+      }),
+    ).toThrow(SendyConfigError)
+
+    const wallet = createRemoteEvmWalletTransport({
+      chainId: 8453,
+      address: '0xfrom',
+      sendTransaction: async () => ({ hash: '0x1' }),
+    })
+    await expect(
+      wallet.send({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
     ).rejects.toBeInstanceOf(SendyWalletMismatchError)
   })
 })

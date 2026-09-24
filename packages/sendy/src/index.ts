@@ -2,6 +2,8 @@ export { createEvmChainTransport } from './evm/createEvmChainTransport.js'
 export type { EvmPublicClientLike } from './evm/createEvmChainTransport.js'
 export { createEvmWalletTransport } from './evm/createEvmWalletTransport.js'
 export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
+export { createRemoteEvmWalletTransport } from './evm/createRemoteEvmWalletTransport.js'
+export type { RemoteEvmSendTransaction } from './evm/createRemoteEvmWalletTransport.js'
 export {
   SendyConfigError,
   SendyNoChainError,
