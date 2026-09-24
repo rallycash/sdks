@@ -1,5 +1,11 @@
 # @rallycash/sendy
 
+## 0.2.0
+
+### Minor Changes
+
+- 3246338: Add createRemoteEvmWalletTransport for hosts that sign through an injected network sender.
+
 ## 0.1.0
 
 ### Minor Changes
