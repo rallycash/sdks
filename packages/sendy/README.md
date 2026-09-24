@@ -42,4 +42,4 @@ await swap.waitForResult()
 - `RelayQuoteTransport` - cross-chain (optional same-chain) via `POST /quote/v2` and fill poll on `GET /intents/status/v3`
 - Host apps pass API keys. Do not ship aggregator keys to the browser unless that is intentional.
 
-`createEvmChainTransport` / `createEvmWalletTransport` wrap viem-like clients.
+`createEvmChainTransport` / `createEvmWalletTransport` wrap viem-like clients. `createRemoteEvmWalletTransport` sends through an injected function (for example a Privy wallet API call). The host passes the sender. The package does not read the environment or import a wallet vendor.
