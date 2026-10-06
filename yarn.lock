@@ -661,6 +661,11 @@ __metadata:
     "@rallycash/rpc": "workspace:*"
     "@solana/kit": "npm:^8.4.0"
     viem: "npm:^2.38.0"
+  peerDependencies:
+    viem: ">=2"
+  peerDependenciesMeta:
+    viem:
+      optional: true
   languageName: unknown
   linkType: soft
 

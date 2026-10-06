@@ -24,6 +24,9 @@
     "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
     "test": "../../node_modules/.bin/vitest run"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   }

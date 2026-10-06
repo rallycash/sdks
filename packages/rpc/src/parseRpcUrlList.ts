@@ -1,8 +1,8 @@
 import { dedupeRpcUrls } from './dedupeRpcUrls.js'
 
 /**
- * Dedupe and drop empties. Order is exactly the caller / comma-list order.
- * Do not rank hosts or park providers - `*_RPC_URLS` order is the priority.
+ * Dedupe and drop empties. Order is the caller's order.
+ * Do not rank hosts - the caller decides priority.
  */
 export function normalizeRpcUrlRing(
   ...urls: Array<string | null | undefined>
@@ -11,8 +11,9 @@ export function normalizeRpcUrlRing(
 }
 
 /**
- * Parse a comma-separated RPC URL list (Infisical-friendly).
- * Whitespace around commas is ignored; empties dropped. Order is preserved.
+ * Parse a comma-separated RPC URL list.
+ * Whitespace around commas is ignored; empties are dropped. Order is preserved.
+ * The host passes the string. This function does not read the environment.
  */
 export function parseRpcUrlList(raw: string | null | undefined): string[] {
   const trimmed = (raw ?? '').trim()
@@ -21,18 +22,20 @@ export function parseRpcUrlList(raw: string | null | undefined): string[] {
 }
 
 /**
- * Resolve ordered RPC URLs from the list env + optional legacy single URL.
+ * Combine a comma-separated URL list with an optional single URL.
  *
- * - Prefer `listRaw` (`*_RPC_URLS`) order when non-empty.
- * - If `legacySingleRaw` (`*_RPC_URL`) is set and not already in the list,
- *   append it (never prepend) so a stale singular public URL cannot steal
- *   priority from an intentional `*_RPC_URLS` list.
- * - If the list is empty, use the legacy single alone.
+ * Hosts pass the strings. This function does not read the environment.
+ *
+ * - Prefer `listRaw` order when it is non-empty.
+ * - Append `legacySingleRaw` after the list. Dedupe keeps the earlier copy,
+ *   so the single URL cannot move ahead of the list.
+ * - When the list is empty, the single URL is the ring.
+ * - `extras` are appended after that.
  */
 export function resolveRpcUrlList(opts: {
   listRaw?: string | null
   legacySingleRaw?: string | null
-  /** Extra URLs appended (e.g. hardcoded public Robinhood). */
+  /** Extra URLs appended after the list and single URL. */
   extras?: Array<string | null | undefined>
 }): string[] {
   const fromList = parseRpcUrlList(opts.listRaw)
@@ -40,10 +43,7 @@ export function resolveRpcUrlList(opts: {
   const extras = opts.extras ?? []
 
   if (fromList.length > 0) {
-    if (legacy && !fromList.includes(legacy)) {
-      return normalizeRpcUrlRing(...fromList, legacy, ...extras)
-    }
-    return normalizeRpcUrlRing(...fromList, ...extras)
+    return normalizeRpcUrlRing(...fromList, legacy, ...extras)
   }
 
   if (legacy) {

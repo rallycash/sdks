@@ -140,4 +140,78 @@ describe('withRpcFallback', () => {
     expect(callCounts[quiknode]).toBe(1)
     expect(callCounts[PRIMARY]).toBeUndefined()
   })
+
+  it('logs the provider label and index without the rpc url', async () => {
+    const secretUrl = 'https://rpc.example/secret-token'
+    const warn = vi.fn()
+    const { createClient } = makeCreateClient({
+      [secretUrl]: async () => {
+        throw new Error('429 rate limited')
+      },
+      [FALLBACK]: async () => 'ok',
+    })
+
+    await withRpcFallback((client) => client.call(), {
+      rpcUrls: [secretUrl, FALLBACK],
+      createClient,
+      operation: 'test.redact',
+      logger: { warn },
+    })
+
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({
+      rpc_label: 'primary',
+      rpc_index: 0,
+      attempt: 1,
+    })
+    for (const call of warn.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain('secret-token')
+      expect(JSON.stringify(call)).not.toContain(secretUrl)
+    }
+  })
+
+  it('race reports onSuccess only for the winner and aborts losers', async () => {
+    let releaseFallback: () => void = () => {}
+    const fallbackHold = new Promise<void>((resolve) => {
+      releaseFallback = resolve
+    })
+    let primarySignal: AbortSignal | undefined
+    let fallbackSignal: AbortSignal | undefined
+    const onSuccess = vi.fn()
+
+    const result = await withRpcFallback(
+      (client) => client.call(),
+      {
+        rpcUrls: [PRIMARY, FALLBACK],
+        mode: 'race',
+        operation: 'test.race',
+        onSuccess,
+        createClient: (rpcUrl, provider) => {
+          if (rpcUrl === PRIMARY) primarySignal = provider.signal
+          if (rpcUrl === FALLBACK) fallbackSignal = provider.signal
+          return {
+            call: async () => {
+              if (rpcUrl === FALLBACK) {
+                await fallbackHold
+                if (provider.signal?.aborted) throw new Error('aborted')
+                return 'fallback-ok'
+              }
+              return 'primary-ok'
+            },
+          }
+        },
+      },
+    )
+
+    expect(result).toBe('primary-ok')
+    expect(primarySignal?.aborted).toBe(false)
+    expect(fallbackSignal?.aborted).toBe(true)
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ label: 'primary', rpcUrl: PRIMARY, index: 0 }),
+    )
+
+    releaseFallback()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+  })
 })

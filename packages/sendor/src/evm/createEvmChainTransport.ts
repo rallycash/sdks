@@ -1,4 +1,4 @@
-import { withRpcFallback } from '@rallycash/rpc'
+import { withRpcFallback, type RpcProvider } from '@rallycash/rpc'
 import { createPublicClient, http } from 'viem'
 import { SendorConfigError, SendorTransportError, TransactionTimeout } from '../errors.js'
 import type {
@@ -11,6 +11,7 @@ import type {
 
 const DEFAULT_RECEIPT_POLL_INTERVAL_MS = 200
 const DEFAULT_RECEIPT_POLL_MAX_INTERVAL_MS = 4_000
+const EVM_RPC_TIMEOUT_MS = 12_000
 
 export function createEvmChainTransport(input: {
   chainId: number
@@ -28,9 +29,14 @@ export function createEvmChainTransport(input: {
   const rpcUrls = input.rpcUrls
   const sleep = input.sleep ?? defaultSleep
   const now = input.now ?? Date.now
-  const createClient = (rpcUrl: string) =>
+  const createClient = (rpcUrl: string, provider: RpcProvider) =>
     createPublicClient({
-      transport: http(rpcUrl, { retryCount: 0, timeout: 12_000 }),
+      transport: http(rpcUrl, {
+        retryCount: 0,
+        // viem ignores its timeout signal when fetchOptions.signal is set.
+        timeout: 0,
+        fetchOptions: { signal: evmRpcSignal(provider) },
+      }),
     })
 
   const readReceipt = (hash: `0x${string}`) =>
@@ -114,6 +120,12 @@ export function createEvmChainTransport(input: {
       }
     },
   }
+}
+
+function evmRpcSignal(provider: RpcProvider): AbortSignal {
+  const timeout = AbortSignal.timeout(EVM_RPC_TIMEOUT_MS)
+  if (!provider.signal) return timeout
+  return AbortSignal.any([provider.signal, timeout])
 }
 
 function receiptPollBounds(poll: TransactionPollOptions | undefined): {

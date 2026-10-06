@@ -1,6 +1,6 @@
 /**
- * Normalize a primary + optional fallback list into unique non-empty URLs
- * (order preserved). Apps inject env values - packages never read process.env.
+ * Dedupe and drop empty URLs. Order is the caller's order.
+ * Hosts pass the strings; this function does not read the environment.
  */
 export function dedupeRpcUrls(
   ...urls: Array<string | null | undefined>

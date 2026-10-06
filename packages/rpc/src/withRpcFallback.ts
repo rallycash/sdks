@@ -14,6 +14,11 @@ export type RpcProvider = {
   rpcUrl: string
   /** Zero-based index in the injected URL list. */
   index: number
+  /**
+   * Set in `race` mode. Aborted for every provider except the one whose
+   * result is accepted, so losers can stop their HTTP call.
+   */
+  signal?: AbortSignal
 }
 
 const DEFAULT_RETRY_DELAY_MS = 500
@@ -43,10 +48,16 @@ export type WithRpcFallbackOpts<TClient> = {
    */
   shouldRetry?: (error: unknown) => boolean
 
-  /** Fired per failed attempt when `shouldRetry` returned true. */
+  /**
+   * Fired per failed attempt when `shouldRetry` returned true.
+   * `provider.rpcUrl` can embed an API key - do not log it.
+   */
   onError?: (error: unknown, provider: RpcProvider, attempt: number) => void
 
-  /** Fired when an attempt succeeds. */
+  /**
+   * Fired for the provider whose result is returned.
+   * In `race` mode, later successes from losers do not fire.
+   */
   onSuccess?: (provider: RpcProvider) => void
 
   /** Injected sleep for tests. */
@@ -103,7 +114,7 @@ function defaultSleep(ms: number): Promise<void> {
 /**
  * Execute an RPC call against a ring of injected URLs (primary → fallback…).
  *
- * Apps supply URLs from env; this helper never reads `process.env`.
+ * Hosts pass the URLs. This helper never reads `process.env`.
  * Prefer viem `fallback` transport for long-lived clients; use this helper for
  * one-shot ops that need sequential/race failover or `onSuccess` / `onError`.
  */
@@ -138,13 +149,20 @@ export async function withRpcFallback<TClient, T>(
   const invoke = async (provider: RpcProvider): Promise<T> => {
     const client = createClient(provider.rpcUrl, provider)
     try {
-      const result = await fn(client, provider)
-      onSuccess?.(provider)
-      return result
+      return await fn(client, provider)
     } catch (error) {
       if (!shouldRetry(error)) throw new ShortCircuit(error)
       throw error
     }
+  }
+
+  const logAttemptFailure = (provider: RpcProvider, attempt: number, error: unknown) => {
+    logger?.warn?.(`[${operation}] RPC ${provider.label} failed`, {
+      attempt,
+      rpc_label: provider.label,
+      rpc_index: provider.index,
+      error: extractMsg(error),
+    })
   }
 
   const ringErrors: Array<{ provider: RpcProvider; error: unknown }> = []
@@ -155,17 +173,14 @@ export async function withRpcFallback<TClient, T>(
     if (mode === 'sequential') {
       for (const provider of providers) {
         try {
-          return await invoke(provider)
+          const result = await invoke(provider)
+          onSuccess?.(provider)
+          return result
         } catch (error) {
           if (error instanceof ShortCircuit) throw error
           ringErrors.push({ provider, error })
           onError?.(error, provider, attempt)
-          logger?.warn?.(`[${operation}] RPC ${provider.label} failed`, {
-            attempt,
-            rpc_url: provider.rpcUrl,
-            rpc_label: provider.label,
-            error: extractMsg(error),
-          })
+          logAttemptFailure(provider, attempt, error)
         }
       }
       logger?.warn?.(
@@ -177,32 +192,43 @@ export async function withRpcFallback<TClient, T>(
       throw new RingExhausted([...ringErrors])
     }
 
+    const controllers: AbortController[] = []
+    const raceProviders: RpcProvider[] = providers.map((provider) => {
+      const controller = new AbortController()
+      controllers.push(controller)
+      return { ...provider, signal: controller.signal }
+    })
+
+    const abortLosers = (winnerIndex: number) => {
+      controllers.forEach((controller, index) => {
+        if (index !== winnerIndex) controller.abort()
+      })
+    }
+
     return await new Promise<T>((resolve, reject) => {
       let settled = false
-      let pending = providers.length
+      let pending = raceProviders.length
 
-      for (const provider of providers) {
+      for (const provider of raceProviders) {
         invoke(provider).then(
           (result) => {
             if (settled) return
             settled = true
+            abortLosers(provider.index)
+            onSuccess?.(provider)
             resolve(result)
           },
           (error: unknown) => {
             if (settled) return
             if (error instanceof ShortCircuit) {
               settled = true
+              abortLosers(provider.index)
               reject(error)
               return
             }
             ringErrors.push({ provider, error })
             onError?.(error, provider, attempt)
-            logger?.warn?.(`[${operation}] RPC ${provider.label} failed`, {
-              attempt,
-              rpc_url: provider.rpcUrl,
-              rpc_label: provider.label,
-              error: extractMsg(error),
-            })
+            logAttemptFailure(provider, attempt, error)
             pending -= 1
             if (pending === 0) {
               settled = true

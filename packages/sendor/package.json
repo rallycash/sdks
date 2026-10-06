@@ -27,12 +27,22 @@
   "publishConfig": {
     "access": "public"
   },
+  "peerDependencies": {
+    "viem": ">=2"
+  },
+  "peerDependenciesMeta": {
+    "viem": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">=20"
   },
+  "devDependencies": {
+    "viem": "^2.38.0"
+  },
   "dependencies": {
     "@rallycash/rpc": "workspace:*",
-    "@solana/kit": "^8.4.0",
-    "viem": "^2.38.0"
+    "@solana/kit": "^8.4.0"
   }
 }

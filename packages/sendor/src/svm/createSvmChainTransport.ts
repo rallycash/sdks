@@ -11,12 +11,13 @@ const DEFAULT_POLL_MAX_ATTEMPTS = 30
 
 export type { SvmRpcLike } from './svmRpc.js'
 
-function rpcFromUrl(clusterUrl: string): SvmRpcLike {
+function rpcFromUrl(clusterUrl: string, signal?: AbortSignal): SvmRpcLike {
   const rpc = createSolanaRpc(clusterUrl)
+  const sendOptions = signal ? { abortSignal: signal } : undefined
   return {
     getLatestBlockhash(config) {
       return {
-        send: () => rpc.getLatestBlockhash(config).send(),
+        send: () => rpc.getLatestBlockhash(config).send(sendOptions),
       }
     },
     getSignatureStatuses(signatures, config) {
@@ -27,7 +28,7 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
               signatures.map((value) => signature(value)),
               config,
             )
-            .send(),
+            .send(sendOptions),
       }
     },
     getMultipleAccounts(addresses, config) {
@@ -38,7 +39,7 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
               addresses.map((value) => address(value)),
               { encoding: 'base64' },
             )
-            .send()
+            .send(sendOptions)
           return {
             value: response.value.map((account) => {
               if (!account) return null
@@ -62,12 +63,12 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
             .sendTransaction(encodedTransaction as Base64EncodedWireTransaction, {
               encoding: 'base64',
             })
-            .send(),
+            .send(sendOptions),
       }
     },
     getTransaction(txSignature) {
       return {
-        send: () => fetchParsedTransaction(clusterUrl, txSignature),
+        send: () => fetchParsedTransaction(clusterUrl, txSignature, signal),
       }
     },
   }
@@ -83,7 +84,7 @@ function rpcRing(rpcUrls: readonly string[]): SvmRpcLike {
       rpcUrls,
       mode,
       operation,
-      createClient: (rpcUrl) => rpcFromUrl(rpcUrl),
+      createClient: (rpcUrl, provider) => rpcFromUrl(rpcUrl, provider.signal),
     })
 
   return {
@@ -136,10 +137,12 @@ function rpcRing(rpcUrls: readonly string[]): SvmRpcLike {
 async function fetchParsedTransaction(
   clusterUrl: string,
   txSignature: string,
+  signal?: AbortSignal,
 ): Promise<SvmParsedTransaction | null> {
   const response = await fetch(clusterUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
+    ...(signal ? { signal } : {}),
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
