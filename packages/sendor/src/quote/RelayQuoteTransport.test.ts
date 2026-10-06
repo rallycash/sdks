@@ -208,4 +208,76 @@ describe('RelayQuoteTransport', () => {
       /user refunded/,
     )
   })
+
+  it('resolves a successful Solana fill when Relay omits the slot', async () => {
+    const signature = 'DestSig1111111111111111111111111111111111111111111111111111111111'
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        return jsonResponse({
+          status: 'success',
+          inTxHashes: ['0xorigin'],
+          txHashes: [signature],
+          originChainId: 4663,
+          destinationChainId: 792703809,
+          failReason: 'N/A',
+        })
+      },
+      sleep: async () => undefined,
+    })
+    const quote = (await transport.quote(request())) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'svm') {
+      throw new Error('expected an SVM success')
+    }
+    expect(result.signature).toBe(signature)
+    expect(result.slot).toBeNull()
+  })
+
+  it('keeps polling when a destination hash arrives before the slot', async () => {
+    let statusCalls = 0
+    const signature = 'DestSig2222222222222222222222222222222222222222222222222222222222'
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        statusCalls += 1
+        if (statusCalls === 1) {
+          return jsonResponse({ status: 'pending', txHashes: [signature] })
+        }
+        return jsonResponse({ status: 'success', txHashes: [signature] })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 5,
+    })
+    const quote = (await transport.quote(request())) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(statusCalls).toBe(2)
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'svm') {
+      throw new Error('expected an SVM success')
+    }
+    expect(result.signature).toBe(signature)
+    expect(result.slot).toBeNull()
+  })
+
+  it('throws missing destination slot only after success with no destination tx', async () => {
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        return jsonResponse({ status: 'success', inTxHashes: ['0xorigin'] })
+      },
+      sleep: async () => undefined,
+    })
+    const quote = (await transport.quote(request())) as CrossChainQuote
+    await expect(quote.waitForFill({ originHash: '0xorigin' })).rejects.toThrow(
+      /missing a destination slot/,
+    )
+  })
 })

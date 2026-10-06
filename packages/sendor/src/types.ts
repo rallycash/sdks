@@ -72,7 +72,7 @@ export type SvmTxReceipt = {
   chainType: 'svm'
   signature: string
   chainId: number
-  slot: number
+  slot: number | null
   confirmationStatus: 'processed' | 'confirmed' | 'finalized'
   transaction: SvmParsedTransaction | null
 }
@@ -99,7 +99,7 @@ export type EvmSwapResult = SwapResultBase & {
 export type SvmSwapResult = SwapResultBase & {
   chainType: 'svm'
   signature: string
-  slot: number
+  slot: number | null
   confirmationStatus: 'processed' | 'confirmed' | 'finalized'
   txReceipt: SvmTxReceipt
 }

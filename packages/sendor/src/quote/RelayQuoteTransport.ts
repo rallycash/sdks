@@ -17,6 +17,7 @@ import {
 } from './extractRelayOriginTx.js'
 import {
   isRelayTerminalFailure,
+  isRelayTerminalSuccess,
   parseRelayIntentStatus,
 } from './parseRelayIntentStatus.js'
 
@@ -213,15 +214,17 @@ export class RelayQuoteTransport implements QuoteTransport {
       })
       const status = parseRelayIntentStatus(body)
       lastStatus = status.status
+      if (isRelayTerminalFailure(status.status)) {
+        throw new SendorTransportError(
+          this.id,
+          status.details ?? `Relay intent ${requestId} ended with status ${status.status}`,
+        )
+      }
       const destinationHash = status.txHashes?.[0]
-      if (destinationHash) {
-        if (quote.destinationVm === 'svm') {
-          if (status.slot === undefined) {
-            throw new SendorTransportError(
-              this.id,
-              `Relay intent ${requestId} is missing a destination slot`,
-            )
-          }
+      const terminalSuccess = isRelayTerminalSuccess(status.status)
+      if (destinationHash && quote.destinationVm === 'svm') {
+        if (status.slot !== undefined || terminalSuccess) {
+          const slot = status.slot ?? null
           const filled: SvmSwapResult = {
             chainType: 'svm',
             status: 'success',
@@ -232,19 +235,20 @@ export class RelayQuoteTransport implements QuoteTransport {
             chainId: quote.destinationChainId,
             transactionId: destinationHash,
             signature: destinationHash,
-            slot: status.slot,
+            slot,
             confirmationStatus: 'confirmed',
             txReceipt: {
               chainType: 'svm',
               signature: destinationHash,
               chainId: quote.destinationChainId,
-              slot: status.slot,
+              slot,
               confirmationStatus: 'confirmed',
               transaction: null,
             },
           }
           return filled
         }
+      } else if (destinationHash) {
         if (status.blockNumber === undefined || status.gasUsed === undefined) {
           throw new SendorTransportError(
             this.id,
@@ -275,10 +279,10 @@ export class RelayQuoteTransport implements QuoteTransport {
         }
         return filled
       }
-      if (isRelayTerminalFailure(status.status)) {
+      if (terminalSuccess) {
         throw new SendorTransportError(
           this.id,
-          status.details ?? `Relay intent ${requestId} ended with status ${status.status}`,
+          `Relay intent ${requestId} is missing a destination slot`,
         )
       }
       await this.sleep(this.pollIntervalMs)
