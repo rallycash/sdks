@@ -1,4 +1,4 @@
-import { SendyConfigError, SendyWalletMismatchError } from '../errors.js'
+import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
 import type { PreparedTx, WalletTransport } from '../types.js'
 
 export type RemoteEvmSendTransaction = (tx: {
@@ -14,10 +14,10 @@ export function createRemoteEvmWalletTransport(input: {
   sendTransaction: RemoteEvmSendTransaction
 }): WalletTransport {
   if (input.chainId <= 0) {
-    throw new SendyConfigError('createRemoteEvmWalletTransport requires a positive chainId')
+    throw new SendorConfigError('createRemoteEvmWalletTransport requires a positive chainId')
   }
   if (!input.address.trim()) {
-    throw new SendyConfigError('createRemoteEvmWalletTransport requires an address')
+    throw new SendorConfigError('createRemoteEvmWalletTransport requires an address')
   }
 
   return {
@@ -26,12 +26,12 @@ export function createRemoteEvmWalletTransport(input: {
     vm: 'evm',
     async send(prepared: PreparedTx) {
       if (prepared.vm !== 'evm') {
-        throw new SendyWalletMismatchError(
+        throw new SendorWalletMismatchError(
           `evm wallet cannot send ${prepared.vm} transaction`,
         )
       }
       if (prepared.chainId !== input.chainId) {
-        throw new SendyWalletMismatchError(
+        throw new SendorWalletMismatchError(
           `prepared chain ${prepared.chainId} does not match wallet chain ${input.chainId}`,
         )
       }
@@ -50,7 +50,7 @@ export function createRemoteEvmWalletTransport(input: {
 
       const sent = await input.sendTransaction(tx)
       if (!sent.hash.trim()) {
-        throw new SendyConfigError('remote wallet send returned an empty hash')
+        throw new SendorConfigError('remote wallet send returned an empty hash')
       }
       return { hash: sent.hash }
     },

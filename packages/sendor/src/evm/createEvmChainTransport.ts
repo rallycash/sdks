@@ -1,4 +1,4 @@
-import { SendyConfigError } from '../errors.js'
+import { SendorConfigError } from '../errors.js'
 import type { ChainTransport, TxReceipt } from '../types.js'
 
 export type EvmPublicClientLike = {
@@ -15,7 +15,7 @@ export function createEvmChainTransport(input: {
   publicClient: EvmPublicClientLike
 }): ChainTransport {
   if (input.chainId <= 0) {
-    throw new SendyConfigError('createEvmChainTransport requires a positive chainId')
+    throw new SendorConfigError('createEvmChainTransport requires a positive chainId')
   }
 
   return {

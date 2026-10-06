@@ -1,61 +1,61 @@
 import type { QuoteRequest } from './types.js'
 
-export class SendyConfigError extends Error {
+export class SendorConfigError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'SendyConfigError'
+    this.name = 'SendorConfigError'
   }
 }
 
-export class SendyNoQuoterError extends Error {
+export class SendorNoQuoterError extends Error {
   readonly request: QuoteRequest
 
   constructor(request: QuoteRequest) {
     super(
       `no quote transport supports ${request.tokenIn.chainId}:${request.tokenIn.address} -> ${request.tokenOut.chainId}:${request.tokenOut.address}`,
     )
-    this.name = 'SendyNoQuoterError'
+    this.name = 'SendorNoQuoterError'
     this.request = request
   }
 }
 
-export class SendyQuoteError extends Error {
+export class SendorQuoteError extends Error {
   readonly errors: unknown[]
 
   constructor(errors: unknown[]) {
     super('all quote transports failed')
-    this.name = 'SendyQuoteError'
+    this.name = 'SendorQuoteError'
     this.errors = errors
   }
 }
 
-export class SendyNoWalletError extends Error {
+export class SendorNoWalletError extends Error {
   constructor() {
     super('send requires a wallet transport')
-    this.name = 'SendyNoWalletError'
+    this.name = 'SendorNoWalletError'
   }
 }
 
-export class SendyNoChainError extends Error {
+export class SendorNoChainError extends Error {
   constructor(chainId: number, vm: string) {
     super(`no chain transport registered for ${vm} chain ${chainId}`)
-    this.name = 'SendyNoChainError'
+    this.name = 'SendorNoChainError'
   }
 }
 
-export class SendyWalletMismatchError extends Error {
+export class SendorWalletMismatchError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'SendyWalletMismatchError'
+    this.name = 'SendorWalletMismatchError'
   }
 }
 
-export class SendyTransportError extends Error {
+export class SendorTransportError extends Error {
   readonly source: string
 
   constructor(source: string, message: string, options?: { cause?: unknown }) {
     super(message, options)
-    this.name = 'SendyTransportError'
+    this.name = 'SendorTransportError'
     this.source = source
   }
 }

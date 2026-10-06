@@ -8,21 +8,21 @@ GitHub: [`rallycash/sdks`](https://github.com/rallycash/sdks).
 
 | Package | Description |
 |---------|-------------|
-| [`@rallycash/sendy`](packages/sendy) | Class-based swap client with 0x and Relay quote transports |
+| [`sendor`](packages/sendor) | Class-based swap client with 0x and Relay quote transports |
 
 ## Install
 
 Consume published packages from npm:
 
 ```bash
-yarn add @rallycash/sendy
+yarn add sendor
 ```
 
 ```bash
-npm install @rallycash/sendy
+npm install sendor
 ```
 
-See [`packages/sendy/README.md`](packages/sendy/README.md) for API usage.
+See [`packages/sendor/README.md`](packages/sendor/README.md) for API usage.
 
 ## Development
 
@@ -46,9 +46,9 @@ yarn test         # test all packages
 Run a script in a single workspace:
 
 ```bash
-yarn workspace @rallycash/sendy build
-yarn workspace @rallycash/sendy test
-yarn workspace @rallycash/sendy typecheck
+yarn workspace sendor build
+yarn workspace sendor test
+yarn workspace sendor typecheck
 ```
 
 Every package is inject-on-init. Host apps pass RPC and chain config. Libraries never read `process.env`.

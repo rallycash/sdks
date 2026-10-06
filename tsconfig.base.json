@@ -14,8 +14,8 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "paths": {
-      "@rallycash/sendy": ["./packages/sendy/src/index.ts"],
-      "@rallycash/sendy/*": ["./packages/sendy/src/*"]
+      "sendor": ["./packages/sendor/src/index.ts"],
+      "sendor/*": ["./packages/sendor/src/*"]
     }
   }
 }

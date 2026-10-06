@@ -1,4 +1,6 @@
-# @rallycash/sendy
+# sendor
+
+Versions through 0.2.0 were published as `@rallycash/sendy`.
 
 ## 0.2.0
 

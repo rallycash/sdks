@@ -1,5 +1,5 @@
 import { inferVm, isEvmAddress } from '../address.js'
-import { SendyConfigError, SendyTransportError } from '../errors.js'
+import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import type {
   CrossChainQuote,
@@ -101,10 +101,10 @@ export class RelayQuoteTransport implements QuoteTransport {
 
   async quote(request: QuoteRequest): Promise<Quote> {
     if (!request.taker) {
-      throw new SendyConfigError('RelayQuoteTransport.quote requires request.taker')
+      throw new SendorConfigError('RelayQuoteTransport.quote requires request.taker')
     }
     if (!isEvmAddress(request.tokenIn.address)) {
-      throw new SendyTransportError(
+      throw new SendorTransportError(
         this.id,
         'Relay self-drive origin must be an EVM token address',
       )
@@ -147,12 +147,12 @@ export class RelayQuoteTransport implements QuoteTransport {
       response.error?.message ??
       response.errors?.map((entry) => entry.message).find(Boolean)
     if (apiError) {
-      throw new SendyTransportError(this.id, apiError)
+      throw new SendorTransportError(this.id, apiError)
     }
 
     const buyAmount = response.details?.currencyOut?.amount
     if (!buyAmount) {
-      throw new SendyTransportError(this.id, 'Relay quote is missing currencyOut.amount')
+      throw new SendorTransportError(this.id, 'Relay quote is missing currencyOut.amount')
     }
 
     const prepared = extractRelayOriginDeposit(response.steps, request.tokenIn.chainId)
@@ -177,7 +177,7 @@ export class RelayQuoteTransport implements QuoteTransport {
     }
 
     if (!requestId) {
-      throw new SendyTransportError(this.id, 'Relay cross-chain quote is missing requestId')
+      throw new SendorTransportError(this.id, 'Relay cross-chain quote is missing requestId')
     }
 
     const quote: CrossChainQuote = {
@@ -227,7 +227,7 @@ export class RelayQuoteTransport implements QuoteTransport {
         }
       }
       if (isRelayTerminalFailure(status.status)) {
-        throw new SendyTransportError(
+        throw new SendorTransportError(
           this.id,
           status.details ?? `Relay intent ${requestId} ended with status ${status.status}`,
         )
@@ -235,7 +235,7 @@ export class RelayQuoteTransport implements QuoteTransport {
       await this.sleep(this.pollIntervalMs)
     }
 
-    throw new SendyTransportError(
+    throw new SendorTransportError(
       this.id,
       `Timed out waiting for Relay destination tx (requestId=${requestId}, lastStatus=${lastStatus ?? 'unknown'})`,
     )

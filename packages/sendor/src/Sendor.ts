@@ -1,10 +1,10 @@
 import {
-  SendyConfigError,
-  SendyNoChainError,
-  SendyNoQuoterError,
-  SendyNoWalletError,
-  SendyQuoteError,
-  SendyWalletMismatchError,
+  SendorConfigError,
+  SendorNoChainError,
+  SendorNoQuoterError,
+  SendorNoWalletError,
+  SendorQuoteError,
+  SendorWalletMismatchError,
 } from './errors.js'
 import { mergeHooks } from './mergeHooks.js'
 import type {
@@ -14,7 +14,7 @@ import type {
   QuoteRequest,
   QuoteTransport,
   SendInput,
-  SendyConfig,
+  SendorConfig,
   SwapHooks,
   SwapResult,
   TxReceipt,
@@ -25,25 +25,25 @@ function chainKey(vm: string, chainId: number): string {
   return `${vm}:${chainId}`
 }
 
-export class Sendy {
+export class Sendor {
   private readonly quoters: QuoteTransport[]
   private readonly chains: Map<string, ChainTransport>
   private readonly defaultWallet: WalletTransport | undefined
   private readonly hooks: SwapHooks
 
-  constructor(config: SendyConfig) {
+  constructor(config: SendorConfig) {
     if (config.quoters.length === 0) {
-      throw new SendyConfigError('Sendy requires at least one quote transport')
+      throw new SendorConfigError('Sendor requires at least one quote transport')
     }
     if (config.chains.length === 0) {
-      throw new SendyConfigError('Sendy requires at least one chain transport')
+      throw new SendorConfigError('Sendor requires at least one chain transport')
     }
 
     const chains = new Map<string, ChainTransport>()
     for (const chain of config.chains) {
       const key = chainKey(chain.vm, chain.chainId)
       if (chains.has(key)) {
-        throw new SendyConfigError(
+        throw new SendorConfigError(
           `duplicate chain transport for ${chain.vm} chain ${chain.chainId}`,
         )
       }
@@ -58,12 +58,12 @@ export class Sendy {
 
   async quote(request: QuoteRequest): Promise<Quote> {
     if (request.amountIn <= 0n) {
-      throw new SendyConfigError('quote amountIn must be greater than 0')
+      throw new SendorConfigError('quote amountIn must be greater than 0')
     }
 
     const eligible = this.quoters.filter((quoter) => quoter.supports(request))
     if (eligible.length === 0) {
-      throw new SendyNoQuoterError(request)
+      throw new SendorNoQuoterError(request)
     }
 
     const settled = await Promise.allSettled(
@@ -80,7 +80,7 @@ export class Sendy {
     }
 
     if (quotes.length === 0) {
-      throw new SendyQuoteError(errors)
+      throw new SendorQuoteError(errors)
     }
 
     const quote = quotes.reduce((best, candidate) =>
@@ -95,24 +95,24 @@ export class Sendy {
     const hooks = mergeHooks(this.hooks, input.hooks)
     const wallet = input.wallet ?? this.defaultWallet
     if (!wallet) {
-      throw new SendyNoWalletError()
+      throw new SendorNoWalletError()
     }
 
     const { quote } = input
     if (wallet.chainId !== quote.originChainId || wallet.vm !== quote.originVm) {
-      throw new SendyWalletMismatchError(
+      throw new SendorWalletMismatchError(
         `wallet ${wallet.vm}:${wallet.chainId} does not match origin ${quote.originVm}:${quote.originChainId}`,
       )
     }
     if (wallet.vm !== quote.prepared.vm) {
-      throw new SendyWalletMismatchError(
+      throw new SendorWalletMismatchError(
         `wallet vm ${wallet.vm} does not match prepared tx vm ${quote.prepared.vm}`,
       )
     }
 
     const chain = this.chains.get(chainKey(quote.originVm, quote.originChainId))
     if (!chain) {
-      throw new SendyNoChainError(quote.originChainId, quote.originVm)
+      throw new SendorNoChainError(quote.originChainId, quote.originVm)
     }
 
     const { hash } = await wallet.send(quote.prepared)

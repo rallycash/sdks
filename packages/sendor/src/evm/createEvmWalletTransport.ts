@@ -1,4 +1,4 @@
-import { SendyConfigError, SendyWalletMismatchError } from '../errors.js'
+import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
 import type { PreparedTx, WalletTransport } from '../types.js'
 
 export type EvmWalletClientLike = {
@@ -16,12 +16,12 @@ export function createEvmWalletTransport(input: {
   address?: string
 }): WalletTransport {
   if (input.chainId <= 0) {
-    throw new SendyConfigError('createEvmWalletTransport requires a positive chainId')
+    throw new SendorConfigError('createEvmWalletTransport requires a positive chainId')
   }
 
   const address = input.address ?? input.walletClient.account?.address
   if (!address) {
-    throw new SendyConfigError(
+    throw new SendorConfigError(
       'createEvmWalletTransport requires address or walletClient.account.address',
     )
   }
@@ -32,12 +32,12 @@ export function createEvmWalletTransport(input: {
     vm: 'evm',
     async send(prepared: PreparedTx) {
       if (prepared.vm !== 'evm') {
-        throw new SendyWalletMismatchError(
+        throw new SendorWalletMismatchError(
           `evm wallet cannot send ${prepared.vm} transaction`,
         )
       }
       if (prepared.chainId !== input.chainId) {
-        throw new SendyWalletMismatchError(
+        throw new SendorWalletMismatchError(
           `prepared chain ${prepared.chainId} does not match wallet chain ${input.chainId}`,
         )
       }

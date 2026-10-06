@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SendyConfigError, SendyTransportError } from '../errors.js'
+import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
 import type { QuoteRequest, TokenRef } from '../types.js'
 import { ZeroExQuoteTransport } from './ZeroExQuoteTransport.js'
@@ -43,7 +43,7 @@ function jsonResponse(body: unknown, status = 200): Awaited<ReturnType<FetchLike
 
 describe('ZeroExQuoteTransport', () => {
   it('requires apiKey', () => {
-    expect(() => new ZeroExQuoteTransport({ apiKey: '' })).toThrow(SendyConfigError)
+    expect(() => new ZeroExQuoteTransport({ apiKey: '' })).toThrow(SendorConfigError)
   })
 
   it('supports same-chain EVM pairs only', () => {
@@ -67,7 +67,7 @@ describe('ZeroExQuoteTransport', () => {
     })
     const { taker: _taker, ...withoutTaker } = request()
     await expect(transport.quote(withoutTaker)).rejects.toBeInstanceOf(
-      SendyConfigError,
+      SendorConfigError,
     )
   })
 
@@ -127,7 +127,7 @@ describe('ZeroExQuoteTransport', () => {
       fetch: async () => jsonResponse({ liquidityAvailable: false }),
     })
     await expect(transport.quote(request())).rejects.toBeInstanceOf(
-      SendyTransportError,
+      SendorTransportError,
     )
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SendyConfigError, SendyTransportError } from '../errors.js'
+import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
 import type { CrossChainQuote, QuoteRequest, TokenRef } from '../types.js'
 import { extractRelayOriginDeposit } from './extractRelayOriginTx.js'
@@ -93,7 +93,7 @@ describe('extractRelayOriginDeposit', () => {
         ],
         8453,
       ),
-    ).toThrow(SendyTransportError)
+    ).toThrow(SendorTransportError)
   })
 })
 
@@ -122,7 +122,7 @@ describe('RelayQuoteTransport', () => {
     })
     const { taker: _taker, ...withoutTaker } = request()
     await expect(transport.quote(withoutTaker)).rejects.toBeInstanceOf(
-      SendyConfigError,
+      SendorConfigError,
     )
   })
 

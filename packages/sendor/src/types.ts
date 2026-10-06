@@ -98,7 +98,7 @@ export type SwapHooks = {
   onFailed?: (ctx: { quote: Quote; error: unknown }) => void | Promise<void>
 }
 
-export type SendyConfig = {
+export type SendorConfig = {
   quoters: QuoteTransport[]
   chains: ChainTransport[]
   defaultWallet?: WalletTransport

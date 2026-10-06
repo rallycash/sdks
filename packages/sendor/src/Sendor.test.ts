@@ -3,15 +3,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  SendyConfigError,
-  SendyNoChainError,
-  SendyNoQuoterError,
-  SendyNoWalletError,
-  SendyQuoteError,
-  SendyWalletMismatchError,
+  SendorConfigError,
+  SendorNoChainError,
+  SendorNoQuoterError,
+  SendorNoWalletError,
+  SendorQuoteError,
+  SendorWalletMismatchError,
 } from './errors.js'
 import { MockQuoteTransport } from './mock/MockQuoteTransport.js'
-import { Sendy } from './Sendy.js'
+import { Sendor } from './Sendor.js'
 import type {
   ChainTransport,
   CrossChainQuote,
@@ -94,20 +94,20 @@ function collectTsFiles(dir: string): string[] {
   return files
 }
 
-describe('Sendy constructor', () => {
+describe('Sendor constructor', () => {
   it('requires at least one quoter and one chain', () => {
     expect(
-      () => new Sendy({ quoters: [], chains: [mockChain()] }),
-    ).toThrow(SendyConfigError)
+      () => new Sendor({ quoters: [], chains: [mockChain()] }),
+    ).toThrow(SendorConfigError)
     expect(
-      () => new Sendy({ quoters: [new MockQuoteTransport()], chains: [] }),
-    ).toThrow(SendyConfigError)
+      () => new Sendor({ quoters: [new MockQuoteTransport()], chains: [] }),
+    ).toThrow(SendorConfigError)
   })
 
   it('rejects duplicate chain transports', () => {
     expect(
       () =>
-        new Sendy({
+        new Sendor({
           quoters: [new MockQuoteTransport()],
           chains: [mockChain(), mockChain()],
         }),
@@ -115,19 +115,19 @@ describe('Sendy constructor', () => {
   })
 })
 
-describe('Sendy.quote', () => {
+describe('Sendor.quote', () => {
   it('rejects non-positive amountIn', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
-    await expect(sendy.quote(request({ amountIn: 0n }))).rejects.toBeInstanceOf(
-      SendyConfigError,
+    await expect(sendor.quote(request({ amountIn: 0n }))).rejects.toBeInstanceOf(
+      SendorConfigError,
     )
   })
 
   it('filters quoters with supports()', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [
         new MockQuoteTransport({ id: 'base-only', chainId: 8453 }),
         new MockQuoteTransport({ id: 'eth-only', chainId: 1 }),
@@ -135,32 +135,32 @@ describe('Sendy.quote', () => {
       chains: [mockChain()],
     })
 
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     expect(quote.source).toBe('base-only')
 
     await expect(
-      sendy.quote(
+      sendor.quote(
         request({
           tokenIn: { ...usdc, chainId: 10 },
           tokenOut: { ...weth, chainId: 10 },
         }),
       ),
-    ).rejects.toBeInstanceOf(SendyNoQuoterError)
+    ).rejects.toBeInstanceOf(SendorNoQuoterError)
   })
 
   it('does not use same-chain mocks for cross-chain pairs', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
 
     await expect(
-      sendy.quote(request({ tokenIn: usdc, tokenOut: solUsdc })),
-    ).rejects.toBeInstanceOf(SendyNoQuoterError)
+      sendor.quote(request({ tokenIn: usdc, tokenOut: solUsdc })),
+    ).rejects.toBeInstanceOf(SendorNoQuoterError)
   })
 
   it('picks the quote with the highest expectedAmountOut', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [
         new MockQuoteTransport({ id: 'low', expectedAmountOut: 1n }),
         new MockQuoteTransport({ id: 'high', expectedAmountOut: 9n }),
@@ -169,7 +169,7 @@ describe('Sendy.quote', () => {
       chains: [mockChain()],
     })
 
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     expect(quote.source).toBe('high')
     expect(quote.expectedAmountOut).toBe(9n)
   })
@@ -182,16 +182,16 @@ describe('Sendy.quote', () => {
         throw new Error('upstream down')
       },
     }
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [failing, new MockQuoteTransport({ id: 'ok' })],
       chains: [mockChain()],
     })
 
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     expect(quote.source).toBe('ok')
   })
 
-  it('throws SendyQuoteError when every eligible quoter fails', async () => {
+  it('throws SendorQuoteError when every eligible quoter fails', async () => {
     const failing: QuoteTransport = {
       id: 'fail',
       supports: () => true,
@@ -199,73 +199,73 @@ describe('Sendy.quote', () => {
         throw new Error('boom')
       },
     }
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [failing],
       chains: [mockChain()],
     })
 
-    await expect(sendy.quote(request())).rejects.toBeInstanceOf(SendyQuoteError)
+    await expect(sendor.quote(request())).rejects.toBeInstanceOf(SendorQuoteError)
   })
 
   it('runs constructor onQuote with the winning quote', async () => {
     const onQuote = vi.fn()
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport({ id: 'mock' })],
       chains: [mockChain()],
       hooks: { onQuote },
     })
 
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     expect(onQuote).toHaveBeenCalledWith({ quote })
   })
 })
 
-describe('Sendy.send', () => {
+describe('Sendor.send', () => {
   it('requires a wallet', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
-    const quote = await sendy.quote(request())
-    await expect(sendy.send({ quote })).rejects.toBeInstanceOf(SendyNoWalletError)
+    const quote = await sendor.quote(request())
+    await expect(sendor.send({ quote })).rejects.toBeInstanceOf(SendorNoWalletError)
   })
 
   it('uses defaultWallet when send() omits wallet', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
       defaultWallet: mockWallet(),
     })
-    const quote = await sendy.quote(request())
-    const swap = await sendy.send({ quote })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote })
     expect(swap.hash).toBe('0xhash')
   })
 
   it('rejects a wallet that does not match the origin chain', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     await expect(
-      sendy.send({ quote, wallet: mockWallet(1) }),
-    ).rejects.toBeInstanceOf(SendyWalletMismatchError)
+      sendor.send({ quote, wallet: mockWallet(1) }),
+    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 
   it('rejects when the origin chain transport is missing', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain(1)],
     })
-    const quote = await sendy.quote(request())
+    const quote = await sendor.quote(request())
     await expect(
-      sendy.send({ quote, wallet: mockWallet() }),
-    ).rejects.toBeInstanceOf(SendyNoChainError)
+      sendor.send({ quote, wallet: mockWallet() }),
+    ).rejects.toBeInstanceOf(SendorNoChainError)
   })
 
   it('runs hooks in submit then confirm then filled order', async () => {
     const stages: string[] = []
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
       hooks: {
@@ -277,8 +277,8 @@ describe('Sendy.send', () => {
         },
       },
     })
-    const quote = await sendy.quote(request())
-    const swap = await sendy.send({
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({
       quote,
       wallet: mockWallet(),
       hooks: {
@@ -309,12 +309,12 @@ describe('Sendy.send', () => {
   })
 
   it('returns wait handles for confirmation and result', async () => {
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
-    const quote = await sendy.quote(request())
-    const swap = await sendy.send({ quote, wallet: mockWallet() })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
 
     const receipt = await swap.waitForConfirmation()
     expect(receipt).toEqual({
@@ -361,11 +361,11 @@ describe('Sendy.send', () => {
       supports: (req) => req.tokenIn.chainId !== req.tokenOut.chainId,
       quote: async () => quote,
     }
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [quoter],
       chains: [mockChain()],
     })
-    const swap = await sendy.send({ quote, wallet: mockWallet() })
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
     const result = await swap.waitForResult()
 
     expect(waitForFill).toHaveBeenCalledWith({ originHash: '0xhash' })
@@ -381,13 +381,13 @@ describe('Sendy.send', () => {
         throw new Error('dropped')
       },
     }
-    const sendy = new Sendy({
+    const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [chain],
       hooks: { onFailed },
     })
-    const quote = await sendy.quote(request())
-    const swap = await sendy.send({ quote, wallet: mockWallet() })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
 
     await expect(swap.waitForResult()).rejects.toThrow('dropped')
     expect(onFailed).toHaveBeenCalledTimes(1)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SendyConfigError, SendyWalletMismatchError } from '../errors.js'
+import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
 import { createEvmChainTransport } from './createEvmChainTransport.js'
 import { createEvmWalletTransport } from './createEvmWalletTransport.js'
 import { createRemoteEvmWalletTransport } from './createRemoteEvmWalletTransport.js'
@@ -36,7 +36,7 @@ describe('createEvmChainTransport', () => {
           }),
         },
       }),
-    ).toThrow(SendyConfigError)
+    ).toThrow(SendorConfigError)
   })
 })
 
@@ -85,7 +85,7 @@ describe('createEvmWalletTransport', () => {
 
     await expect(
       wallet.send({ vm: 'svm', chainId: 8453, serialized: 'bytes' }),
-    ).rejects.toBeInstanceOf(SendyWalletMismatchError)
+    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 })
 
@@ -122,7 +122,7 @@ describe('createRemoteEvmWalletTransport', () => {
         address: '  ',
         sendTransaction: async () => ({ hash: '0x1' }),
       }),
-    ).toThrow(SendyConfigError)
+    ).toThrow(SendorConfigError)
 
     const wallet = createRemoteEvmWalletTransport({
       chainId: 8453,
@@ -131,6 +131,6 @@ describe('createRemoteEvmWalletTransport', () => {
     })
     await expect(
       wallet.send({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
-    ).rejects.toBeInstanceOf(SendyWalletMismatchError)
+    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 })

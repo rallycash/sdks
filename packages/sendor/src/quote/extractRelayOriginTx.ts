@@ -1,4 +1,4 @@
-import { SendyTransportError } from '../errors.js'
+import { SendorTransportError } from '../errors.js'
 import type { EvmPreparedTx } from '../types.js'
 
 type RelayStepItem = {
@@ -43,7 +43,7 @@ export function extractRelayOriginDeposit(
         (item) => item.status !== 'complete' && item.data?.sign,
       )
       if (hasPendingSignature) {
-        throw new SendyTransportError(
+        throw new SendorTransportError(
           'relay',
           `Relay route requires a signature step ("${step.id ?? 'unknown'}") which self-drive does not support`,
         )
@@ -75,7 +75,7 @@ export function extractRelayOriginDeposit(
 
   const deposit = txSteps[txSteps.length - 1]
   if (!deposit) {
-    throw new SendyTransportError(
+    throw new SendorTransportError(
       'relay',
       `Relay quote has no origin-chain (chainId=${originChainId}) transaction step`,
     )
