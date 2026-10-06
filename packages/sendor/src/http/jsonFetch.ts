@@ -1,4 +1,4 @@
-import { SendyTransportError } from '../errors.js'
+import { SendorTransportError } from '../errors.js'
 
 export type FetchLike = (
   input: string,
@@ -63,7 +63,7 @@ export async function jsonFetch(
   const response = await fetchImpl(url, request)
   const body = await response.json().catch(() => null)
   if (!response.ok) {
-    throw new SendyTransportError(source, readErrorMessage(body, response.status))
+    throw new SendorTransportError(source, readErrorMessage(body, response.status))
   }
   return body
 }

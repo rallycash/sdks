@@ -14,4 +14,4 @@ When you hit an error: fix the code, fix the types, or add a minimal type. Do no
 
 Rare `any` needs a comment (why) and a TODO to replace it. Limit the scope.
 
-Public SDK exports must have explicit types on `createSendy` and other entrypoints.
+Public SDK exports must have explicit types on `Sendor` and other entrypoints.

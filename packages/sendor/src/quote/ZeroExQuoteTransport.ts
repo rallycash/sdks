@@ -1,5 +1,5 @@
 import { isEvmAddress } from '../address.js'
-import { SendyConfigError, SendyTransportError } from '../errors.js'
+import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import type {
   EvmPreparedTx,
@@ -51,7 +51,7 @@ export class ZeroExQuoteTransport implements QuoteTransport {
 
   constructor(config: ZeroExQuoteTransportConfig) {
     if (!config.apiKey) {
-      throw new SendyConfigError('ZeroExQuoteTransport requires apiKey')
+      throw new SendorConfigError('ZeroExQuoteTransport requires apiKey')
     }
     this.apiKey = config.apiKey
     this.baseUrl = config.baseUrl ?? ZEROEX_API_BASE_URL
@@ -77,7 +77,7 @@ export class ZeroExQuoteTransport implements QuoteTransport {
 
   async quote(request: QuoteRequest): Promise<Quote> {
     if (!request.taker) {
-      throw new SendyConfigError('ZeroExQuoteTransport.quote requires request.taker')
+      throw new SendorConfigError('ZeroExQuoteTransport.quote requires request.taker')
     }
 
     const url = new URL('/swap/allowance-holder/quote', this.baseUrl)
@@ -107,13 +107,13 @@ export class ZeroExQuoteTransport implements QuoteTransport {
     })) as ZeroExQuoteResponse
 
     if (body.liquidityAvailable === false) {
-      throw new SendyTransportError(this.id, '0x quote has no liquidity')
+      throw new SendorTransportError(this.id, '0x quote has no liquidity')
     }
     const to = body.transaction?.to
     const data = body.transaction?.data
     const buyAmount = body.buyAmount
     if (!to || !data || !buyAmount) {
-      throw new SendyTransportError(this.id, '0x quote is missing transaction or buyAmount')
+      throw new SendorTransportError(this.id, '0x quote is missing transaction or buyAmount')
     }
 
     const prepared: EvmPreparedTx = {

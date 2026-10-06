@@ -5,13 +5,13 @@ export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
 export { createRemoteEvmWalletTransport } from './evm/createRemoteEvmWalletTransport.js'
 export type { RemoteEvmSendTransaction } from './evm/createRemoteEvmWalletTransport.js'
 export {
-  SendyConfigError,
-  SendyNoChainError,
-  SendyNoQuoterError,
-  SendyNoWalletError,
-  SendyQuoteError,
-  SendyTransportError,
-  SendyWalletMismatchError,
+  SendorConfigError,
+  SendorNoChainError,
+  SendorNoQuoterError,
+  SendorNoWalletError,
+  SendorQuoteError,
+  SendorTransportError,
+  SendorWalletMismatchError,
 } from './errors.js'
 export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
 export { RelayQuoteTransport, RELAY_API_BASE_URL } from './quote/RelayQuoteTransport.js'
@@ -24,7 +24,7 @@ export type {
   ZeroExQuoteTransportConfig,
   ZeroExSwapFee,
 } from './quote/ZeroExQuoteTransport.js'
-export { Sendy } from './Sendy.js'
+export { Sendor } from './Sendor.js'
 export type {
   ChainTransport,
   CrossChainQuote,
@@ -36,7 +36,7 @@ export type {
   QuoteTransport,
   SameChainQuote,
   SendInput,
-  SendyConfig,
+  SendorConfig,
   SvmPreparedTx,
   SwapHooks,
   SwapResult,

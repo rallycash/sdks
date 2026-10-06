@@ -12,18 +12,18 @@ alwaysApply: true
 1. **Never** read `process.env` / `Deno.env` / `import.meta.env` in runtime source under `packages/**`
 2. **Never** add `getXFromEnv()` helpers
 3. **Never** import Infisical, dotenv, or app-specific env modules
-4. **Do** take all config on construction (`new Sendy({ ... })`) or explicit function args
+4. **Do** take all config on construction (`new Sendor({ ... })`) or explicit function args
 5. **Do** keep pure parsers that take `string | undefined` - the **host app** passes `process.env.FOO`
 6. RPC clients, signers, routers, fee recipients, and chain ids are injected - not discovered from the environment
 
 ```typescript
 // BAD
-export function createSendy() {
+export function createSendor() {
   return { rpcUrl: process.env.RPC_URL }
 }
 
 // GOOD
-new Sendy({
+new Sendor({
   quoters,
   chains: [createEvmChainTransport({ chainId: 8453, publicClient })],
 })

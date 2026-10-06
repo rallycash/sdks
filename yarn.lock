@@ -609,17 +609,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@rallycash/sendy@workspace:packages/sendy":
-  version: 0.0.0-use.local
-  resolution: "@rallycash/sendy@workspace:packages/sendy"
-  peerDependencies:
-    viem: ">=2"
-  peerDependenciesMeta:
-    viem:
-      optional: true
-  languageName: unknown
-  linkType: soft
-
 "@rollup/rollup-android-arm-eabi@npm:4.63.2":
   version: 4.63.2
   resolution: "@rollup/rollup-android-arm-eabi@npm:4.63.2"
@@ -1906,6 +1895,17 @@ __metadata:
   checksum: 10c0/b1f3127a5be8125a94f37188b361c212466c292c6910adce3ec106cff5dc211ccaedc4739c11bb70fda59d6fc1f040a9bca289f4e093451521a2372e5231fe0c
   languageName: node
   linkType: hard
+
+"sendor@workspace:packages/sendor":
+  version: 0.0.0-use.local
+  resolution: "sendor@workspace:packages/sendor"
+  peerDependencies:
+    viem: ">=2"
+  peerDependenciesMeta:
+    viem:
+      optional: true
+  languageName: unknown
+  linkType: soft
 
 "shebang-command@npm:^2.0.0":
   version: 2.0.0

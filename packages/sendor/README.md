@@ -1,17 +1,17 @@
-# `@rallycash/sendy`
+# `sendor`
 
 Class-based swap client. Inject quote, chain, and wallet transports. The library never reads `process.env`.
 
 ```ts
 import {
   RelayQuoteTransport,
-  Sendy,
+  Sendor,
   ZeroExQuoteTransport,
   createEvmChainTransport,
   createEvmWalletTransport,
-} from '@rallycash/sendy'
+} from 'sendor'
 
-const sendy = new Sendy({
+const sendor = new Sendor({
   quoters: [
     new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
     new RelayQuoteTransport({ apiKey: relayApiKey }),
@@ -23,14 +23,14 @@ const sendy = new Sendy({
   },
 })
 
-const quote = await sendy.quote({
+const quote = await sendor.quote({
   tokenIn: { chainId: 8453, address: usdc, decimals: 6 },
   tokenOut: { chainId: 8453, address: weth, decimals: 18 },
   amountIn: 1_000_000n,
   taker: wallet.address,
 })
 
-const swap = await sendy.send({
+const swap = await sendor.send({
   quote,
   wallet: createEvmWalletTransport({ chainId: 8453, walletClient }),
 })
