@@ -1,5 +1,11 @@
 # sendor
 
+## 0.3.0
+
+### Minor Changes
+
+- 6b5c1ca: Publish the swap client as `@rallycash/sendor`. Hosts depend on `@rallycash/sendor` and import `from "@rallycash/sendor"`.
+
 Versions through 0.2.0 were published as `@rallycash/sendy`.
 
 ## 0.2.0
