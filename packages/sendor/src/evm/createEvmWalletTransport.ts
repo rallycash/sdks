@@ -1,9 +1,9 @@
 import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import type { PreparedTx, WalletTransport } from '../types.js'
+import type { PreparedTx, SignedTx, WalletTransport } from '../types.js'
 
 export type EvmWalletClientLike = {
   account?: { address: string }
-  sendTransaction: (tx: {
+  signTransaction: (tx: {
     to: `0x${string}`
     data?: `0x${string}`
     value?: bigint
@@ -30,10 +30,10 @@ export function createEvmWalletTransport(input: {
     address,
     chainId: input.chainId,
     vm: 'evm',
-    async send(prepared: PreparedTx) {
+    async signTransaction(prepared: PreparedTx): Promise<SignedTx> {
       if (prepared.vm !== 'evm') {
         throw new SendorWalletMismatchError(
-          `evm wallet cannot send ${prepared.vm} transaction`,
+          `evm wallet cannot sign ${prepared.vm} transaction`,
         )
       }
       if (prepared.chainId !== input.chainId) {
@@ -56,8 +56,8 @@ export function createEvmWalletTransport(input: {
         tx.value = prepared.value
       }
 
-      const hash = await input.walletClient.sendTransaction(tx)
-      return { hash }
+      const serialized = await input.walletClient.signTransaction(tx)
+      return { vm: 'evm', chainId: prepared.chainId, serialized }
     },
   }
 }

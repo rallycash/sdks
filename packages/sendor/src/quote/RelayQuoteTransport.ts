@@ -3,10 +3,12 @@ import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import type {
   CrossChainQuote,
+  EvmSwapResult,
   Quote,
   QuoteRequest,
   QuoteTransport,
   SameChainQuote,
+  SvmSwapResult,
   SwapResult,
 } from '../types.js'
 import {
@@ -185,7 +187,7 @@ export class RelayQuoteTransport implements QuoteTransport {
       ...base,
       destinationChainId: request.tokenOut.chainId,
       destinationVm,
-      waitForFill: (input) => this.waitForFill({ requestId, quote, originHash: input.originHash }),
+      waitForFill: () => this.waitForFill({ requestId, quote }),
     }
     return quote
   }
@@ -193,11 +195,9 @@ export class RelayQuoteTransport implements QuoteTransport {
   private async waitForFill({
     requestId,
     quote,
-    originHash,
   }: {
     requestId: string
     quote: CrossChainQuote
-    originHash: string
   }): Promise<SwapResult> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (this.apiKey) {
@@ -215,16 +215,65 @@ export class RelayQuoteTransport implements QuoteTransport {
       lastStatus = status.status
       const destinationHash = status.txHashes?.[0]
       if (destinationHash) {
-        return {
+        if (quote.destinationVm === 'svm') {
+          if (status.slot === undefined) {
+            throw new SendorTransportError(
+              this.id,
+              `Relay intent ${requestId} is missing a destination slot`,
+            )
+          }
+          const filled: SvmSwapResult = {
+            chainType: 'svm',
+            status: 'success',
+            quote,
+            amountIn: quote.amountIn,
+            // Relay status has no destination token balances to parse.
+            amountOut: quote.expectedAmountOut,
+            chainId: quote.destinationChainId,
+            transactionId: destinationHash,
+            signature: destinationHash,
+            slot: status.slot,
+            confirmationStatus: 'confirmed',
+            txReceipt: {
+              chainType: 'svm',
+              signature: destinationHash,
+              chainId: quote.destinationChainId,
+              slot: status.slot,
+              confirmationStatus: 'confirmed',
+              transaction: null,
+            },
+          }
+          return filled
+        }
+        if (status.blockNumber === undefined || status.gasUsed === undefined) {
+          throw new SendorTransportError(
+            this.id,
+            `Relay intent ${requestId} is missing destination block or gas`,
+          )
+        }
+        const filled: EvmSwapResult = {
+          chainType: 'evm',
+          status: 'success',
           quote,
-          originHash,
-          destinationHash,
-          receipt: {
+          amountIn: quote.amountIn,
+          // Relay status has no destination transfer logs to parse.
+          amountOut: quote.expectedAmountOut,
+          chainId: quote.destinationChainId,
+          transactionId: destinationHash,
+          hash: destinationHash,
+          blockNumber: status.blockNumber,
+          gasUsed: status.gasUsed,
+          txReceipt: {
+            chainType: 'evm',
             hash: destinationHash,
             chainId: quote.destinationChainId,
             status: 'success',
+            blockNumber: status.blockNumber,
+            gasUsed: status.gasUsed,
+            logs: [],
           },
         }
+        return filled
       }
       if (isRelayTerminalFailure(status.status)) {
         throw new SendorTransportError(

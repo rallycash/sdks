@@ -134,7 +134,7 @@ describe('RelayQuoteTransport', () => {
       }
       expect(url).toContain('/intents/status/v3')
       expect(url).toContain('requestId=req-1')
-      return jsonResponse({ status: 'success', txHashes: ['0xdest'] })
+      return jsonResponse({ status: 'success', txHashes: ['0xdest'], slot: 42 })
     })
     const transport = new RelayQuoteTransport({
       apiKey: 'relay-key',
@@ -155,8 +155,13 @@ describe('RelayQuoteTransport', () => {
     const result = await (quote as CrossChainQuote).waitForFill({
       originHash: '0xorigin',
     })
-    expect(result.destinationHash).toBe('0xdest')
-    expect(result.receipt.hash).toBe('0xdest')
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'svm') {
+      throw new Error('expected an SVM success')
+    }
+    expect(result.signature).toBe('0xdest')
+    expect(result.transactionId).toBe('0xdest')
+    expect(result.slot).toBe(42)
     expect(fetchImpl.mock.calls[0]?.[1]?.headers?.['x-api-key']).toBe('relay-key')
   })
 
@@ -171,7 +176,7 @@ describe('RelayQuoteTransport', () => {
         if (statusCalls < 3) {
           return jsonResponse({ status: 'pending' })
         }
-        return jsonResponse({ txHashes: ['0xfill'] })
+        return jsonResponse({ txHashes: ['0xfill'], slot: 7 })
       },
       sleep: async () => undefined,
       pollMaxAttempts: 5,
@@ -180,7 +185,12 @@ describe('RelayQuoteTransport', () => {
     const quote = (await transport.quote(request())) as CrossChainQuote
     const result = await quote.waitForFill({ originHash: '0xorigin' })
     expect(statusCalls).toBe(3)
-    expect(result.destinationHash).toBe('0xfill')
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'svm') {
+      throw new Error('expected an SVM success')
+    }
+    expect(result.signature).toBe('0xfill')
+    expect(result.slot).toBe(7)
   })
 
   it('fails waitForFill on refund/failure', async () => {

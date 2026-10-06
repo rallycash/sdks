@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SendorConfigError, SendorTransportError } from '../errors.js'
+import { SendorConfigError, SendorNoChainError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
+import { Sendor } from '../Sendor.js'
+import { createSvmChainTransport } from '../svm/createSvmChainTransport.js'
+import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
 import type { QuoteRequest, TokenRef } from '../types.js'
 import { ZeroExQuoteTransport } from './ZeroExQuoteTransport.js'
 
@@ -52,6 +55,26 @@ describe('ZeroExQuoteTransport', () => {
     expect(transport.supports(request({ tokenOut: solUsdc }))).toBe(false)
     expect(
       transport.supports(request({ tokenIn: { ...usdc, chainId: 1 } })),
+    ).toBe(false)
+  })
+
+  it('supports same-chain Solana mints and rejects EVM hex on Solana', () => {
+    const transport = new ZeroExQuoteTransport({ apiKey: 'key' })
+    const solMint = {
+      chainId: 792703809,
+      address: 'So11111111111111111111111111111111111111112',
+      decimals: 9,
+    }
+    expect(
+      transport.supports(request({ tokenIn: solUsdc, tokenOut: solMint })),
+    ).toBe(true)
+    expect(
+      transport.supports(
+        request({
+          tokenIn: { ...usdc, chainId: 792703809 },
+          tokenOut: solMint,
+        }),
+      ),
     ).toBe(false)
   })
 
@@ -129,5 +152,112 @@ describe('ZeroExQuoteTransport', () => {
     await expect(transport.quote(request())).rejects.toBeInstanceOf(
       SendorTransportError,
     )
+  })
+
+  it('builds a Solana swap from 0x instructions', async () => {
+    const taker = 'So11111111111111111111111111111111111111112'
+    const fetchImpl = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      expect(url).toContain('/solana/swap-instructions')
+      expect(init?.method).toBe('POST')
+      const payload = JSON.parse(init?.body ?? '{}') as { taker?: string; token_in?: string }
+      expect(payload.taker).toBe(taker)
+      expect(payload.token_in).toBe(solUsdc.address)
+      return jsonResponse({
+        amount_out: '250000',
+        address_lookup_tables: [],
+        instructions: [
+          {
+            program_id: Array.from({ length: 32 }, () => 0),
+            data: [2, 0, 0, 0],
+            accounts: [
+              {
+                is_signer: true,
+                is_writable: true,
+                pubkey: Array.from({ length: 32 }, () => 1),
+              },
+            ],
+          },
+        ],
+      })
+    })
+    const transport = new ZeroExQuoteTransport({
+      apiKey: 'key',
+      fetch: fetchImpl,
+    })
+    const solanaRequest = request({
+      tokenIn: solUsdc,
+      tokenOut: {
+        chainId: 792703809,
+        address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        decimals: 6,
+      },
+      taker,
+    })
+    const missingChain = new Sendor({
+      quoters: [transport],
+      chains: [
+        createSvmChainTransport({
+          chainId: 1,
+          rpc: {
+            getLatestBlockhash: () => ({
+              send: async () => ({
+                value: { blockhash: taker, lastValidBlockHeight: 1n },
+              }),
+            }),
+            getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
+            sendTransaction: () => ({ send: async () => 'sig' }),
+            getTransaction: () => ({ send: async () => null }),
+          },
+        }),
+      ],
+    })
+    await expect(missingChain.quote(solanaRequest)).rejects.toBeInstanceOf(SendorNoChainError)
+
+    const sendor = new Sendor({
+      quoters: [transport],
+      chains: [
+        createSvmChainTransport({
+          chainId: SOLANA_CHAIN_ID,
+          rpc: {
+            getLatestBlockhash: () => ({
+              send: async () => ({
+                value: {
+                  blockhash: taker,
+                  lastValidBlockHeight: 100n,
+                },
+              }),
+            }),
+            getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
+            sendTransaction: () => ({ send: async () => 'sig' }),
+            getTransaction: () => ({ send: async () => null }),
+          },
+        }),
+      ],
+    })
+
+    const quote = await sendor.quote(solanaRequest)
+    expect(quote.originVm).toBe('svm')
+    expect(quote.expectedAmountOut).toBe(250000n)
+    expect(quote.prepared.vm).toBe('svm')
+    if (quote.prepared.vm !== 'svm') {
+      throw new Error('expected an svm transaction')
+    }
+    expect(quote.prepared.serialized.length).toBeGreaterThan(0)
+  })
+
+  it('rejects an EVM taker on the Solana path', async () => {
+    const transport = new ZeroExQuoteTransport({
+      apiKey: 'key',
+      fetch: async () => jsonResponse({}),
+    })
+    await expect(
+      transport.quote(
+        request({
+          tokenIn: { ...usdc, chainId: 792703809 },
+          tokenOut: solUsdc,
+          taker: '0x1111111111111111111111111111111111111111',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SendorTransportError)
   })
 })
