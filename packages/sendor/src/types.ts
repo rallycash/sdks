@@ -17,6 +17,8 @@ export type QuoteRequest = {
   amountIn: bigint
   slippageBps?: number
   taker?: string
+  /** Relay Hyperliquid withdrawals require `v2`. Other quoters ignore it. */
+  protocolVersion?: 'v2'
 }
 
 export type EvmPreparedTx = {
@@ -27,13 +29,60 @@ export type EvmPreparedTx = {
   value?: bigint
 }
 
+export type Eip712TypeField = {
+  name: string
+  type: string
+}
+
+export type Eip712Value =
+  | string
+  | number
+  | boolean
+  | null
+  | Eip712Value[]
+  | { [key: string]: Eip712Value }
+
+export type Eip712TypedData = {
+  domain: {
+    name: string
+    version: string
+    chainId: number
+    verifyingContract: string
+  }
+  types: Record<string, readonly Eip712TypeField[]>
+  primaryType: string
+  message: Record<string, Eip712Value>
+}
+
+export type RelaySignaturePost = {
+  endpoint: string
+  method: string
+  body: Record<string, unknown>
+}
+
+export type EvmPreparedSignature = {
+  vm: 'evm'
+  kind: 'signature'
+  chainId: number
+  id: string
+  typedData: Eip712TypedData
+  post: RelaySignaturePost
+  signatureFormat: 'relay' | 'hyperliquid'
+}
+
 export type SvmPreparedTx = {
   vm: 'svm'
   chainId: number
   serialized: string
 }
 
-export type PreparedTx = EvmPreparedTx | SvmPreparedTx
+export type PreparedTx = EvmPreparedTx | EvmPreparedSignature | SvmPreparedTx
+
+export function isEvmPreparedSignature(
+  prepared: PreparedTx,
+): prepared is EvmPreparedSignature {
+  return prepared.vm === 'evm' && 'kind' in prepared && prepared.kind === 'signature'
+}
 
 export type EvmSignedTx = {
   vm: 'evm'
@@ -127,6 +176,9 @@ type QuoteBase = {
   originChainId: number
   originVm: Vm
   prepared: PreparedTx
+  executeOrigin?: (
+    signTypedData: (typedData: Eip712TypedData) => Promise<string>,
+  ) => Promise<{ hash: string }>
 }
 
 export type SameChainQuote = QuoteBase & {
@@ -155,11 +207,21 @@ export type QuoteTransport = {
   svmCompileChainId?(request: QuoteRequest): number | undefined
 }
 
+export type TransactionPollOptions = {
+  intervalMs?: number
+  maxIntervalMs?: number
+}
+
+export type WaitForTransactionOptions = {
+  timeout?: number
+  poll?: TransactionPollOptions
+}
+
 export type ChainTransport = {
   chainId: number
   vm: Vm
   sendTransaction(signed: SignedTx): Promise<{ hash: string }>
-  waitForTransaction(hash: string): Promise<TxReceipt>
+  waitForTransaction(hash: string, options?: WaitForTransactionOptions): Promise<TxReceipt>
 }
 
 export type WalletTransport = {
@@ -167,6 +229,7 @@ export type WalletTransport = {
   chainId: number
   vm: Vm
   signTransaction(prepared: PreparedTx): Promise<SignedTx>
+  signTypedData?(typedData: Eip712TypedData): Promise<string>
 }
 
 export type SwapHooks = {
@@ -203,6 +266,6 @@ export type ExecutedSwap = {
   hash: string
   quote: Quote
   sentAt: number
-  waitForConfirmation: () => Promise<SwapConfirmation>
+  waitForConfirmation: (options?: WaitForTransactionOptions) => Promise<SwapConfirmation>
   waitForSwapResult: () => Promise<SwapResult>
 }

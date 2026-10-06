@@ -21,10 +21,13 @@ import {
 
 const sendor = new Sendor({
   chains: [
-    createEvmChainTransport({ chainId: 8453, publicClient }),
+    createEvmChainTransport({
+      chainId: 8453,
+      rpcUrls: ["https://mainnet.base.org"],
+    }),
     createSvmChainTransport({
       chainId: SOLANA_CHAIN_ID,
-      rpc: "https://api.mainnet-beta.solana.com",
+      rpcUrls: ["https://api.mainnet-beta.solana.com"],
     }),
   ],
   quoters: [
@@ -106,7 +109,10 @@ const swap = await sendor.send({
   hash: string
   quote: Quote
   sentAt: number
-  waitForConfirmation: () => Promise<SwapConfirmation>
+  waitForConfirmation: (options?: {
+    timeout?: number
+    poll?: { intervalMs?: number; maxIntervalMs?: number }
+  }) => Promise<SwapConfirmation>
   waitForSwapResult: () => Promise<SwapResult>
 }
 ```
@@ -122,16 +128,19 @@ const swap = await sendor.send({
 }
 ```
 
-`confirmedAt` is the millisecond timestamp when the receipt or signature was observed, including a reverted landing. `hash` is the origin transaction hash (EVM) or signature (Solana). `TxReceipt` is `EvmTxReceipt | SvmTxReceipt` (fields below). `SwapResult` is `SuccessResult | FailedResult`. Landed failures (`TransactionReverted`, `SlippageExceeded`, `TransactionDropped`) resolve from `waitForSwapResult` as `FailedResult` and are not thrown. `send()` throws `SwapPreparationFailed` when the wallet, chain, or signed payload is invalid before broadcast. `waitForConfirmation()` throws `TransactionTimeout` when confirmation times out. That timeout is not a `FailedResult`.
+`confirmedAt` is the millisecond timestamp when the receipt or signature was observed, including a reverted landing. `hash` is the origin transaction hash (EVM) or signature (Solana). `TxReceipt` is `EvmTxReceipt | SvmTxReceipt` (fields below). `SwapResult` is `SuccessResult | FailedResult`. Landed failures (`TransactionReverted`, `SlippageExceeded`, `TransactionDropped`) resolve from `waitForSwapResult` as `FailedResult` and are not thrown. `send()` throws `SwapPreparationFailed` when the wallet, chain, or signed payload is invalid before broadcast. `waitForConfirmation({ timeout })` throws `TransactionTimeout` when the wait exceeds `timeout` milliseconds. That timeout is not a `FailedResult`. Omit `timeout` to wait until the transaction lands.
 
 ## `createEvmChainTransport`
 
-The chain broadcasts a signed transaction. It does not sign.
+The chain broadcasts a signed transaction. It does not sign. Pass `rpcUrls`. Send and receipt wait race that list.
 
 ```ts
 import { createEvmChainTransport } from "@rallycash/sendor"
 
-const chain = createEvmChainTransport({ chainId: 8453, publicClient })
+const chain = createEvmChainTransport({
+  chainId: 8453,
+  rpcUrls: ["https://mainnet.base.org"],
+})
 
 const sent = await chain.sendTransaction({
   vm: "evm",
@@ -142,7 +151,16 @@ const sent = await chain.sendTransaction({
 
 `sendTransaction` returns `{ hash: string }`.
 
-`waitForTransaction(hash)` returns `EvmTxReceipt`:
+`waitForTransaction(hash, options?)` returns `EvmTxReceipt`. Each attempt calls `eth_getTransactionReceipt` through the same race fallback. Missing receipts wait 200ms, then 400ms, doubling until 4s. `options.poll.intervalMs` and `options.poll.maxIntervalMs` override that start and cap. `options.timeout` is the millisecond deadline.
+
+```ts
+const receipt = await chain.waitForTransaction(sent.hash, {
+  timeout: 60_000,
+  poll: { intervalMs: 200, maxIntervalMs: 4_000 },
+})
+```
+
+`EvmTxReceipt`:
 
 ```ts
 {
@@ -222,14 +240,14 @@ Same `EvmSignedTx` as `createEvmWalletTransport`: `{ vm: "evm", chainId, seriali
 
 ## `createSvmChainTransport`
 
-`@solana/kit` RPC. Pass a cluster URL or an injected client with `getLatestBlockhash`, `getSignatureStatuses`, `sendTransaction`, and `getTransaction`. The chain sends the signed transaction and, after confirmation, loads the `jsonParsed` transaction used to parse `amountOut`.
+`@solana/kit` RPC. Pass `rpcUrls`. Send and signature confirmation race that list. Other reads try the URLs in order. The chain sends the signed transaction and, after confirmation, loads the `jsonParsed` transaction used to parse `amountOut`.
 
 ```ts
 import { SOLANA_CHAIN_ID, createSvmChainTransport } from "@rallycash/sendor"
 
 const chain = createSvmChainTransport({
   chainId: SOLANA_CHAIN_ID,
-  rpc: "https://api.mainnet-beta.solana.com",
+  rpcUrls: ["https://api.mainnet-beta.solana.com"],
 })
 
 const sent = await chain.sendTransaction({
@@ -241,7 +259,9 @@ const sent = await chain.sendTransaction({
 
 `sendTransaction` returns `{ hash: string }` where `hash` is the Solana signature.
 
-`waitForTransaction(signature)` returns `SvmTxReceipt`:
+`waitForTransaction(signature, options?)` returns `SvmTxReceipt`. Solana keeps its own poll interval. `options.timeout` still stops that poll and rejects with `TransactionTimeout`.
+
+`SvmTxReceipt`:
 
 ```ts
 {
@@ -516,7 +536,7 @@ try {
 }
 
 try {
-  await swap.waitForConfirmation()
+  await swap.waitForConfirmation({ timeout: 60_000 })
 } catch (error) {
   if (TransactionTimeout.matchesError(error)) {
     error.txHash

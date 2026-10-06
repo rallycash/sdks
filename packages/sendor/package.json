@@ -21,7 +21,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "../../node_modules/.bin/tsc -b --force",
-    "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "typecheck": "../../node_modules/.bin/tsc -b ../rpc --pretty false --force && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
     "test": "../../node_modules/.bin/vitest run"
   },
   "publishConfig": {
@@ -38,7 +38,11 @@
   "engines": {
     "node": ">=20"
   },
+  "devDependencies": {
+    "viem": "^2.38.0"
+  },
   "dependencies": {
+    "@rallycash/rpc": "workspace:*",
     "@solana/kit": "^8.4.0"
   }
 }

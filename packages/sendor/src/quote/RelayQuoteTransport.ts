@@ -3,7 +3,10 @@ import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import type {
   CrossChainQuote,
+  Eip712TypedData,
+  EvmPreparedSignature,
   EvmSwapResult,
+  PreparedTx,
   Quote,
   QuoteRequest,
   QuoteTransport,
@@ -11,10 +14,8 @@ import type {
   SvmSwapResult,
   SwapResult,
 } from '../types.js'
-import {
-  extractRelayOriginDeposit,
-  extractRelayRequestId,
-} from './extractRelayOriginTx.js'
+import { extractRelayOriginPlan, extractRelayRequestId } from './extractRelayOriginTx.js'
+import { HYPERLIQUID_PERPS_CHAIN_ID, isHyperliquidPerpsCurrency } from './hyperliquidPerps.js'
 import {
   isRelayTerminalFailure,
   isRelayTerminalSuccess,
@@ -95,7 +96,7 @@ export class RelayQuoteTransport implements QuoteTransport {
   }
 
   supports(request: QuoteRequest): boolean {
-    if (!isEvmAddress(request.tokenIn.address)) {
+    if (!isRelayOriginCurrency(request.tokenIn)) {
       return false
     }
     const crossChain = request.tokenIn.chainId !== request.tokenOut.chainId
@@ -106,7 +107,7 @@ export class RelayQuoteTransport implements QuoteTransport {
     if (!request.taker) {
       throw new SendorConfigError('RelayQuoteTransport.quote requires request.taker')
     }
-    if (!isEvmAddress(request.tokenIn.address)) {
+    if (!isRelayOriginCurrency(request.tokenIn)) {
       throw new SendorTransportError(
         this.id,
         'Relay self-drive origin must be an EVM token address',
@@ -138,6 +139,9 @@ export class RelayQuoteTransport implements QuoteTransport {
         fee: String(fee.bps),
       }))
     }
+    if (request.protocolVersion === 'v2') {
+      body.protocolVersion = request.protocolVersion
+    }
 
     const response = (await jsonFetch(
       this.fetchImpl,
@@ -158,10 +162,16 @@ export class RelayQuoteTransport implements QuoteTransport {
       throw new SendorTransportError(this.id, 'Relay quote is missing currencyOut.amount')
     }
 
-    const prepared = extractRelayOriginDeposit(response.steps, request.tokenIn.chainId)
+    const plan = extractRelayOriginPlan(response.steps, request.tokenIn.chainId)
+    const prepared = originPrepared(plan)
     const requestId = extractRelayRequestId(response.steps)
-    const destinationVm = inferVm(request.tokenOut.address)
+    const destinationVm = destinationVmFor(request.tokenOut.chainId, request.tokenOut.address)
     const crossChain = request.tokenIn.chainId !== request.tokenOut.chainId
+    const executeOrigin =
+      plan.kind === 'signatures'
+        ? (signTypedData: (typedData: Eip712TypedData) => Promise<string>) =>
+            this.executeSignatures(plan.steps, signTypedData, requestId)
+        : undefined
 
     const base = {
       source: this.id,
@@ -172,6 +182,7 @@ export class RelayQuoteTransport implements QuoteTransport {
       originChainId: request.tokenIn.chainId,
       originVm: 'evm' as const,
       prepared,
+      ...(executeOrigin ? { executeOrigin } : {}),
     }
 
     if (!crossChain) {
@@ -222,6 +233,35 @@ export class RelayQuoteTransport implements QuoteTransport {
       }
       const destinationHash = status.txHashes?.[0]
       const terminalSuccess = isRelayTerminalSuccess(status.status)
+      if (quote.destinationChainId === HYPERLIQUID_PERPS_CHAIN_ID) {
+        if (!terminalSuccess) {
+          await this.sleep(this.pollIntervalMs)
+          continue
+        }
+        const filledHash = destinationHash ?? requestId
+        const filled: EvmSwapResult = {
+          chainType: 'evm',
+          status: 'success',
+          quote,
+          amountIn: quote.amountIn,
+          amountOut: quote.expectedAmountOut,
+          chainId: quote.destinationChainId,
+          transactionId: filledHash,
+          hash: filledHash,
+          blockNumber: status.blockNumber ?? 0n,
+          gasUsed: status.gasUsed ?? 0n,
+          txReceipt: {
+            chainType: 'evm',
+            hash: filledHash,
+            chainId: quote.destinationChainId,
+            status: 'success',
+            blockNumber: status.blockNumber ?? 0n,
+            gasUsed: status.gasUsed ?? 0n,
+            logs: [],
+          },
+        }
+        return filled
+      }
       if (destinationHash && quote.destinationVm === 'svm') {
         if (status.slot !== undefined || terminalSuccess) {
           const slot = status.slot ?? null
@@ -292,5 +332,93 @@ export class RelayQuoteTransport implements QuoteTransport {
       this.id,
       `Timed out waiting for Relay destination tx (requestId=${requestId}, lastStatus=${lastStatus ?? 'unknown'})`,
     )
+  }
+
+  private async executeSignatures(
+    steps: readonly EvmPreparedSignature[],
+    signTypedData: (typedData: Eip712TypedData) => Promise<string>,
+    requestId: string | null,
+  ): Promise<{ hash: string }> {
+    for (const step of steps) {
+      await this.postSignature(step, signTypedData)
+    }
+    if (!requestId) {
+      throw new SendorTransportError(this.id, 'Relay signature route is missing requestId')
+    }
+    return { hash: requestId }
+  }
+
+  private async postSignature(
+    step: EvmPreparedSignature,
+    signTypedData: (typedData: Eip712TypedData) => Promise<string>,
+  ): Promise<void> {
+    const signature = (await signTypedData(step.typedData)).trim()
+    if (!signature) {
+      throw new SendorTransportError(this.id, 'Relay signature step returned an empty signature')
+    }
+
+    const headers: Record<string, string> = {}
+    if (this.apiKey) {
+      headers['x-api-key'] = this.apiKey
+    }
+    const url = resolveRelayEndpoint(this.baseUrl, step.post.endpoint)
+    if (step.signatureFormat === 'hyperliquid') {
+      await jsonFetch(this.fetchImpl, this.id, url, {
+        method: step.post.method,
+        headers,
+        body: {
+          ...step.post.body,
+          signature: splitEcdsaSignature(signature),
+        },
+      })
+      return
+    }
+
+    const relayUrl = new URL(url)
+    relayUrl.searchParams.set('signature', signature)
+    await jsonFetch(this.fetchImpl, this.id, relayUrl.toString(), {
+      method: step.post.method,
+      headers,
+      body: { ...step.post.body, signature },
+    })
+  }
+}
+
+function isRelayOriginCurrency(token: { chainId: number; address: string }): boolean {
+  return isEvmAddress(token.address) || isHyperliquidPerpsCurrency(token.chainId, token.address)
+}
+
+function destinationVmFor(chainId: number, address: string): 'evm' | 'svm' {
+  if (chainId === HYPERLIQUID_PERPS_CHAIN_ID) return 'evm'
+  return inferVm(address)
+}
+
+function originPrepared(
+  plan: ReturnType<typeof extractRelayOriginPlan>,
+): PreparedTx {
+  if (plan.kind === 'transaction') return plan.prepared
+  const signature = plan.steps[plan.steps.length - 1]
+  if (!signature) {
+    throw new SendorTransportError('relay', 'Relay quote is missing a signature step')
+  }
+  return signature
+}
+
+function resolveRelayEndpoint(baseUrl: string, endpoint: string): string {
+  if (endpoint.startsWith('https://') || endpoint.startsWith('http://')) return endpoint
+  const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
+  return new URL(path, baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`).toString()
+}
+
+function splitEcdsaSignature(signature: string): { r: string; s: string; v: number } {
+  const hex = signature.startsWith('0x') ? signature.slice(2) : signature
+  if (!/^[0-9a-fA-F]{130}$/.test(hex)) {
+    throw new SendorTransportError('relay', 'Hyperliquid signature must be 65 bytes')
+  }
+  const vByte = Number.parseInt(hex.slice(128), 16)
+  return {
+    r: `0x${hex.slice(0, 64)}`,
+    s: `0x${hex.slice(64, 128)}`,
+    v: vByte < 27 ? vByte + 27 : vByte,
   }
 }

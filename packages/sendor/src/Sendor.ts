@@ -20,6 +20,8 @@ import { getBalanceChange } from './svm/getBalanceChange.js'
 import type { SvmRpcLike } from './svm/svmRpc.js'
 import type {
   ChainTransport,
+  Eip712TypedData,
+  EvmTxReceipt,
   ExecutedSwap,
   FailedResult,
   Quote,
@@ -34,6 +36,7 @@ import type {
   SwapHooks,
   SwapResult,
   TxReceipt,
+  WaitForTransactionOptions,
   WalletTransport,
 } from './types.js'
 
@@ -116,15 +119,20 @@ export class Sendor {
     const { quote } = input
 
     let wallet: WalletTransport
-    let chain: ChainTransport
-    let signed: SignedTx
+    let chain: ChainTransport | undefined
+    let signed: SignedTx | undefined
+    let signTypedData: ((typedData: Eip712TypedData) => Promise<string>) | undefined
     try {
       const selected = input.wallet ?? this.defaultWallet
       if (!selected) {
         throw new SendorNoWalletError()
       }
       wallet = selected
-      if (wallet.chainId !== quote.originChainId || wallet.vm !== quote.originVm) {
+      const signatureOrigin = quote.executeOrigin !== undefined
+      if (
+        wallet.vm !== quote.originVm ||
+        (!signatureOrigin && wallet.chainId !== quote.originChainId)
+      ) {
         throw new SendorWalletMismatchError(
           `wallet ${wallet.vm}:${wallet.chainId} does not match origin ${quote.originVm}:${quote.originChainId}`,
         )
@@ -135,17 +143,24 @@ export class Sendor {
         )
       }
 
-      const registered = this.chains.get(chainKey(quote.originVm, quote.originChainId))
-      if (!registered) {
-        throw new SendorNoChainError(quote.originChainId, quote.originVm)
-      }
-      chain = registered
+      if (quote.executeOrigin) {
+        if (!wallet.signTypedData) {
+          throw new SendorConfigError('signature origin requires wallet.signTypedData')
+        }
+        signTypedData = wallet.signTypedData
+      } else {
+        const registered = this.chains.get(chainKey(quote.originVm, quote.originChainId))
+        if (!registered) {
+          throw new SendorNoChainError(quote.originChainId, quote.originVm)
+        }
+        chain = registered
 
-      signed = await wallet.signTransaction(quote.prepared)
-      if (signed.vm !== wallet.vm || signed.chainId !== wallet.chainId) {
-        throw new SendorWalletMismatchError(
-          `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
-        )
+        signed = await wallet.signTransaction(quote.prepared)
+        if (signed.vm !== wallet.vm || signed.chainId !== wallet.chainId) {
+          throw new SendorWalletMismatchError(
+            `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
+          )
+        }
       }
     } catch (error) {
       throw preparationFailure(error)
@@ -153,8 +168,19 @@ export class Sendor {
 
     let hash: string
     try {
-      const sent = await chain.sendTransaction(signed)
-      hash = sent.hash
+      if (quote.executeOrigin) {
+        if (!signTypedData) {
+          throw new SendorConfigError('signature origin requires wallet.signTypedData')
+        }
+        const submitted = await quote.executeOrigin(signTypedData)
+        hash = submitted.hash
+      } else {
+        if (!chain || !signed) {
+          throw new SendorConfigError('missing signed origin transaction')
+        }
+        const sent = await chain.sendTransaction(signed)
+        hash = sent.hash
+      }
     } catch (error) {
       if (isChainValidationError(error)) throw preparationFailure(error)
       return failedSend({ quote, hooks, error })
@@ -163,22 +189,44 @@ export class Sendor {
     const sentAt = Date.now()
     await hooks.onSubmitted?.({ quote, hash })
 
-    const confirmation = this.confirmOrigin({ chain, hash, quote, hooks })
-    const result = this.settleResult({
-      confirmation,
-      hash,
-      quote,
-      hooks,
-      taker: wallet.address,
-    })
-    void result.catch(() => undefined)
+    let confirmation: Promise<SwapConfirmation> | undefined
+    let result: Promise<SwapResult> | undefined
+    const begin = (options?: WaitForTransactionOptions) => {
+      if (confirmation && result) return { confirmation, result }
+      const origin = chain
+        ? this.confirmOrigin({
+            chain,
+            hash,
+            quote,
+            hooks,
+            ...(options !== undefined ? { options } : {}),
+          })
+        : this.confirmSignatureOrigin({ hash, quote, hooks })
+      const settled = this.settleResult({
+        confirmation: origin,
+        hash,
+        quote,
+        hooks,
+        taker: wallet.address,
+      })
+      void settled.catch(() => undefined)
+      confirmation = origin
+      result = settled
+      return { confirmation: origin, result: settled }
+    }
+
+    // Macrotask, not a microtask: `await send()` resumes before this timer, so a
+    // synchronous `waitForConfirmation(options)` still supplies the deadline.
+    void setTimeout(() => {
+      begin()
+    }, 0)
 
     return {
       hash,
       quote,
       sentAt,
-      waitForConfirmation: () => confirmation,
-      waitForSwapResult: () => result,
+      waitForConfirmation: (options) => begin(options).confirmation,
+      waitForSwapResult: () => begin().result,
     }
   }
 
@@ -203,14 +251,16 @@ export class Sendor {
     hash,
     quote,
     hooks,
+    options,
   }: {
     chain: ChainTransport
     hash: string
     quote: Quote
     hooks: SwapHooks
+    options?: WaitForTransactionOptions
   }): Promise<SwapConfirmation> {
     try {
-      const txReceipt = await chain.waitForTransaction(hash)
+      const txReceipt = await chain.waitForTransaction(hash, options)
       const confirmedAt = Date.now()
       await hooks.onOriginConfirmed?.({ quote, hash, receipt: txReceipt })
       return { txReceipt, confirmedAt }
@@ -219,6 +269,29 @@ export class Sendor {
       if (TransactionTimeout.matchesError(classified)) throw classified
       throw error
     }
+  }
+
+  private async confirmSignatureOrigin({
+    hash,
+    quote,
+    hooks,
+  }: {
+    hash: string
+    quote: Quote
+    hooks: SwapHooks
+  }): Promise<SwapConfirmation> {
+    const txReceipt: EvmTxReceipt = {
+      chainType: 'evm',
+      hash,
+      chainId: quote.originChainId,
+      status: 'success',
+      blockNumber: 0n,
+      gasUsed: 0n,
+      logs: [],
+    }
+    const confirmedAt = Date.now()
+    await hooks.onOriginConfirmed?.({ quote, hash, receipt: txReceipt })
+    return { txReceipt, confirmedAt }
   }
 
   private async settleResult({

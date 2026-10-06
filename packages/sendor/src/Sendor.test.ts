@@ -392,6 +392,125 @@ describe('Sendor.send', () => {
     expect(result.quote.source).toBe('mock')
   })
 
+  it('forwards confirmation options to the chain wait', async () => {
+    const waitForTransaction = vi.fn(async (hash: string) => ({
+      chainType: 'evm' as const,
+      hash,
+      chainId: 8453,
+      status: 'success' as const,
+      blockNumber: 10n,
+      gasUsed: 21_000n,
+      logs: [],
+    }))
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction,
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const options = { timeout: 1_500, poll: { intervalMs: 100, maxIntervalMs: 800 } }
+
+    await swap.waitForConfirmation(options)
+
+    expect(swap.sentAt).toEqual(expect.any(Number))
+    expect(waitForTransaction).toHaveBeenCalledTimes(1)
+    expect(waitForTransaction).toHaveBeenCalledWith('0xhash', options)
+  })
+
+  it('executes a signature origin with the caller EVM wallet', async () => {
+    const signTypedData = vi.fn(async () => '0xsig')
+    const executeOrigin = vi.fn(async (sign: WalletTransport['signTypedData']) => {
+      if (!sign) throw new Error('missing signTypedData')
+      await sign({
+        domain: {
+          name: 'HyperliquidSignTransaction',
+          version: '1',
+          chainId: 1337,
+          verifyingContract: '0x0000000000000000000000000000000000000000',
+        },
+        types: { SendAsset: [{ name: 'type', type: 'string' }] },
+        primaryType: 'SendAsset',
+        message: { type: 'sendAsset' },
+      })
+      return { hash: 'req-hl' }
+    })
+    const quote: CrossChainQuote = {
+      kind: 'cross-chain',
+      source: 'relay',
+      tokenIn: { chainId: 1337, address: '0x00000000000000000000000000000000', decimals: 8 },
+      tokenOut: usdc,
+      amountIn: 1_000_000n,
+      expectedAmountOut: 999_000n,
+      originChainId: 1337,
+      originVm: 'evm',
+      destinationChainId: 8453,
+      destinationVm: 'evm',
+      prepared: {
+        vm: 'evm',
+        kind: 'signature',
+        chainId: 1337,
+        id: 'deposit',
+        signatureFormat: 'hyperliquid',
+        post: { endpoint: '/exchange', method: 'POST', body: {} },
+        typedData: {
+          domain: {
+            name: 'HyperliquidSignTransaction',
+            version: '1',
+            chainId: 1337,
+            verifyingContract: '0x0000000000000000000000000000000000000000',
+          },
+          types: { SendAsset: [{ name: 'type', type: 'string' }] },
+          primaryType: 'SendAsset',
+          message: { type: 'sendAsset' },
+        },
+      },
+      executeOrigin,
+      waitForFill: async ({ originHash }) => ({
+        chainType: 'evm',
+        status: 'success',
+        quote,
+        amountIn: quote.amountIn,
+        amountOut: quote.expectedAmountOut,
+        chainId: 8453,
+        transactionId: originHash,
+        hash: '0xdest',
+        blockNumber: 1n,
+        gasUsed: 1n,
+        txReceipt: {
+          chainType: 'evm',
+          hash: '0xdest',
+          chainId: 8453,
+          status: 'success',
+          blockNumber: 1n,
+          gasUsed: 1n,
+          logs: [],
+        },
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [mockChain()],
+    })
+    const swap = await sendor.send({
+      quote,
+      wallet: { ...mockWallet(), signTypedData },
+    })
+
+    expect(swap.hash).toBe('req-hl')
+    expect(signTypedData).toHaveBeenCalledOnce()
+    expect(executeOrigin).toHaveBeenCalledOnce()
+    await expect(swap.waitForSwapResult()).resolves.toMatchObject({
+      status: 'success',
+      hash: '0xdest',
+    })
+  })
+
   it('polls waitForFill on cross-chain quotes', async () => {
     const waitForFill = vi.fn(async (): Promise<SwapResult> => ({
       chainType: 'svm',

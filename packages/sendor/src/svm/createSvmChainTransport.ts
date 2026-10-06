@@ -1,6 +1,7 @@
+import { withRpcFallback, type RpcFallbackMode } from '@rallycash/rpc'
 import { address, createSolanaRpc, signature, type Base64EncodedWireTransaction } from '@solana/kit'
-import { SendorConfigError, SendorTransportError } from '../errors.js'
-import type { ChainTransport, SignedTx, SvmTxReceipt } from '../types.js'
+import { SendorConfigError, SendorTransportError, TransactionTimeout } from '../errors.js'
+import type { ChainTransport, SignedTx, SvmTxReceipt, WaitForTransactionOptions } from '../types.js'
 import { SOLANA_CHAIN_ID } from './solanaChainId.js'
 import type { SvmRpcLike } from './svmRpc.js'
 import type { SvmParsedTransaction } from './svmTransaction.js'
@@ -10,12 +11,13 @@ const DEFAULT_POLL_MAX_ATTEMPTS = 30
 
 export type { SvmRpcLike } from './svmRpc.js'
 
-function rpcFromUrl(clusterUrl: string): SvmRpcLike {
+function rpcFromUrl(clusterUrl: string, signal?: AbortSignal): SvmRpcLike {
   const rpc = createSolanaRpc(clusterUrl)
+  const sendOptions = signal ? { abortSignal: signal } : undefined
   return {
     getLatestBlockhash(config) {
       return {
-        send: () => rpc.getLatestBlockhash(config).send(),
+        send: () => rpc.getLatestBlockhash(config).send(sendOptions),
       }
     },
     getSignatureStatuses(signatures, config) {
@@ -26,7 +28,7 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
               signatures.map((value) => signature(value)),
               config,
             )
-            .send(),
+            .send(sendOptions),
       }
     },
     getMultipleAccounts(addresses, config) {
@@ -37,7 +39,7 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
               addresses.map((value) => address(value)),
               { encoding: 'base64' },
             )
-            .send()
+            .send(sendOptions)
           return {
             value: response.value.map((account) => {
               if (!account) return null
@@ -61,12 +63,72 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
             .sendTransaction(encodedTransaction as Base64EncodedWireTransaction, {
               encoding: 'base64',
             })
-            .send(),
+            .send(sendOptions),
       }
     },
     getTransaction(txSignature) {
       return {
-        send: () => fetchParsedTransaction(clusterUrl, txSignature),
+        send: () => fetchParsedTransaction(clusterUrl, txSignature, signal),
+      }
+    },
+  }
+}
+
+function rpcRing(rpcUrls: readonly string[]): SvmRpcLike {
+  const call = <T>(
+    mode: RpcFallbackMode,
+    operation: string,
+    run: (client: SvmRpcLike) => Promise<T>,
+  ): Promise<T> =>
+    withRpcFallback(run, {
+      rpcUrls,
+      mode,
+      operation,
+      createClient: (rpcUrl, provider) => rpcFromUrl(rpcUrl, provider.signal),
+    })
+
+  return {
+    getLatestBlockhash(config) {
+      return {
+        send: () =>
+          call('sequential', 'svm.getLatestBlockhash', (client) =>
+            client.getLatestBlockhash(config).send(),
+          ),
+      }
+    },
+    getSignatureStatuses(signatures, config) {
+      return {
+        send: () =>
+          call('race', 'svm.getSignatureStatuses', (client) =>
+            client.getSignatureStatuses(signatures, config).send(),
+          ),
+      }
+    },
+    getMultipleAccounts(addresses, config) {
+      return {
+        send: () =>
+          call('sequential', 'svm.getMultipleAccounts', (client) => {
+            if (!client.getMultipleAccounts) {
+              throw new SendorTransportError('svm', 'getMultipleAccounts is unavailable')
+            }
+            return client.getMultipleAccounts(addresses, config).send()
+          }),
+      }
+    },
+    sendTransaction(encodedTransaction, config) {
+      return {
+        send: () =>
+          call('race', 'svm.sendTransaction', (client) =>
+            client.sendTransaction(encodedTransaction, config).send(),
+          ),
+      }
+    },
+    getTransaction(txSignature) {
+      return {
+        send: () =>
+          call('sequential', 'svm.getTransaction', (client) =>
+            client.getTransaction(txSignature).send(),
+          ),
       }
     },
   }
@@ -75,10 +137,12 @@ function rpcFromUrl(clusterUrl: string): SvmRpcLike {
 async function fetchParsedTransaction(
   clusterUrl: string,
   txSignature: string,
+  signal?: AbortSignal,
 ): Promise<SvmParsedTransaction | null> {
   const response = await fetch(clusterUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
+    ...(signal ? { signal } : {}),
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
@@ -100,7 +164,7 @@ async function fetchParsedTransaction(
 
 export function createSvmChainTransport(input: {
   chainId?: number
-  rpc: string | SvmRpcLike
+  rpcUrls: readonly string[]
   pollIntervalMs?: number
   pollMaxAttempts?: number
   sleep?: (ms: number) => Promise<void>
@@ -109,11 +173,11 @@ export function createSvmChainTransport(input: {
   if (chainId <= 0) {
     throw new SendorConfigError('createSvmChainTransport requires a positive chainId')
   }
-  if (typeof input.rpc === 'string' && !input.rpc.trim()) {
-    throw new SendorConfigError('createSvmChainTransport requires an rpc url or client')
+  if (!input.rpcUrls.some((url) => url.trim())) {
+    throw new SendorConfigError('createSvmChainTransport requires rpcUrls')
   }
 
-  const rpc = typeof input.rpc === 'string' ? rpcFromUrl(input.rpc) : input.rpc
+  const rpc = rpcRing(input.rpcUrls)
   const pollIntervalMs = input.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
   const pollMaxAttempts = input.pollMaxAttempts ?? DEFAULT_POLL_MAX_ATTEMPTS
   const sleep =
@@ -141,8 +205,18 @@ export function createSvmChainTransport(input: {
       }
       return { hash: txSignature }
     },
-    async waitForTransaction(hash: string): Promise<SvmTxReceipt> {
+    async waitForTransaction(
+      hash: string,
+      options?: WaitForTransactionOptions,
+    ): Promise<SvmTxReceipt> {
+      const startedAt = Date.now()
+      let sleptMs = 0
+      const timeoutMs = finiteTimeout(options?.timeout)
+      const elapsedMs = () => Math.max(Date.now() - startedAt, sleptMs)
+      const deadlineExceeded = () => timeoutMs != null && elapsedMs() >= timeoutMs
+
       for (let attempt = 0; attempt < pollMaxAttempts; attempt++) {
+        if (deadlineExceeded()) throw new TransactionTimeout(hash)
         const response = await rpc
           .getSignatureStatuses([hash], { searchTransactionHistory: true })
           .send()
@@ -191,9 +265,22 @@ export function createSvmChainTransport(input: {
             transaction,
           }
         }
-        await sleep(pollIntervalMs)
+        if (deadlineExceeded()) throw new TransactionTimeout(hash)
+        const delay =
+          timeoutMs == null
+            ? pollIntervalMs
+            : Math.min(pollIntervalMs, Math.max(0, timeoutMs - elapsedMs()))
+        if (timeoutMs != null && delay <= 0) throw new TransactionTimeout(hash)
+        await sleep(delay)
+        sleptMs += delay
       }
+      if (deadlineExceeded()) throw new TransactionTimeout(hash)
       throw new SendorTransportError('svm', `timed out waiting for signature ${hash}`)
     },
   }
+}
+
+function finiteTimeout(timeout: number | undefined): number | undefined {
+  if (timeout == null || !Number.isFinite(timeout) || timeout < 0) return undefined
+  return timeout
 }
