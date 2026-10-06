@@ -1,98 +1,33 @@
 # Rally Cash SDKs
 
-Public TypeScript SDKs from Rally Cash. All packages live in [`packages/`](packages/) and have more detail in their individual READMEs.
-
-GitHub: [`rallycash/sdks`](https://github.com/rallycash/sdks).
+Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycash/sdks)). Packages live in [`packages/`](packages/).
 
 ## Packages
 
-| Package | Description |
-|---------|-------------|
-| [`@rallycash/sendor`](packages/sendor) | Class-based swap client with 0x (EVM and Solana), Jupiter, and Relay |
+- [`@rallycash/sendor`](packages/sendor/README.md) - Inject-on-init swap client. Quote, sign, send, and wait. Quoters include 0x (EVM and Solana), Jupiter, and Relay.
+- [`@rallycash/rpc`](packages/rpc/README.md) - Injected RPC URL fallback for one-shot calls. `withRpcFallback` tries an injected URL list in `sequential` mode (default) or `race`.
+
+Each package takes config on construction and does not read `process.env`.
 
 ## Install
 
-Consume published packages from npm:
-
 ```bash
 yarn add @rallycash/sendor
+yarn add @rallycash/rpc
 ```
-
-```bash
-npm install @rallycash/sendor
-```
-
-```ts
-import {
-  JupiterQuoteTransport,
-  Sendor,
-  SOLANA_CHAIN_ID,
-  ZeroExQuoteTransport,
-  createSvmChainTransport,
-  createSvmWalletTransport,
-} from "@rallycash/sendor"
-
-const chain = createSvmChainTransport({
-  chainId: SOLANA_CHAIN_ID,
-  rpc: solanaRpcUrl,
-})
-
-const sendor = new Sendor({
-  quoters: [
-    new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
-    new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
-  ],
-  chains: [chain],
-})
-
-const swap = await sendor.send({
-  quote,
-  wallet: createSvmWalletTransport({
-    chainId: SOLANA_CHAIN_ID,
-    address: solanaAddress,
-    signTransaction: async ({ serialized, chainId }) => {
-      const signed = await hostSign(serialized, chainId)
-      return { serialized: signed }
-    },
-  }),
-})
-
-const result = await swap.waitForSwapResult()
-```
-
-`waitForSwapResult()` is `SuccessResult | FailedResult`. Same-chain `amountOut` is parsed from the confirmed transaction, and each success includes `txReceipt`.
-
-See [`packages/sendor/README.md`](packages/sendor/README.md) for each method and the full result objects.
 
 ## Development
 
-Requires Node `>=20` (see `.nvmrc`). This monorepo uses [Yarn 4](https://yarnpkg.com/) via Corepack.
+Yarn 4 (see `packageManager` in [`package.json`](package.json)). Node `>=20`.
 
 ```bash
-git clone https://github.com/rallycash/sdks.git
-cd sdks
 corepack enable
 yarn
+yarn test
+yarn typecheck
+yarn lint:errors
 ```
 
-```bash
-yarn build        # build all packages
-yarn typecheck    # typecheck all packages
-yarn lint         # Biome lint under packages/
-yarn lint:errors  # Biome errors only (CI)
-yarn test         # test all packages
-```
+`build`, `lint`, `changeset`, and `release` are the other scripts in [`package.json`](package.json).
 
-Run a script in a single workspace:
-
-```bash
-yarn workspace @rallycash/sendor build
-yarn workspace @rallycash/sendor test
-yarn workspace @rallycash/sendor typecheck
-```
-
-Every package is inject-on-init. Host apps pass RPC and chain config. Libraries never read `process.env`.
-
-## Contributing
-
-Maintainer notes for releases live in [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions: [`.github/README.md`](.github/README.md). Release notes for maintainers: [CONTRIBUTING.md](CONTRIBUTING.md).

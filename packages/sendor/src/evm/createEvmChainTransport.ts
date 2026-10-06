@@ -1,26 +1,48 @@
-import { SendorConfigError, SendorTransportError } from '../errors.js'
-import type { ChainTransport, EvmTransferLog, SignedTx, TxReceipt } from '../types.js'
+import { withRpcFallback } from '@rallycash/rpc'
+import { createPublicClient, http } from 'viem'
+import { SendorConfigError, SendorTransportError, TransactionTimeout } from '../errors.js'
+import type {
+  ChainTransport,
+  SignedTx,
+  TransactionPollOptions,
+  TxReceipt,
+  WaitForTransactionOptions,
+} from '../types.js'
 
-export type EvmPublicClientLike = {
-  sendRawTransaction: (args: {
-    serializedTransaction: `0x${string}`
-  }) => Promise<`0x${string}`>
-  waitForTransactionReceipt: (args: { hash: `0x${string}` }) => Promise<{
-    status: 'success' | 'reverted'
-    transactionHash: `0x${string}`
-    blockNumber: bigint
-    gasUsed: bigint
-    logs?: readonly EvmTransferLog[] | null
-  }>
-}
+const DEFAULT_RECEIPT_POLL_INTERVAL_MS = 200
+const DEFAULT_RECEIPT_POLL_MAX_INTERVAL_MS = 4_000
 
 export function createEvmChainTransport(input: {
   chainId: number
-  publicClient: EvmPublicClientLike
+  rpcUrls: readonly string[]
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
 }): ChainTransport {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createEvmChainTransport requires a positive chainId')
   }
+  if (!input.rpcUrls.some((url) => url.trim())) {
+    throw new SendorConfigError('createEvmChainTransport requires rpcUrls')
+  }
+
+  const rpcUrls = input.rpcUrls
+  const sleep = input.sleep ?? defaultSleep
+  const now = input.now ?? Date.now
+  const createClient = (rpcUrl: string) =>
+    createPublicClient({
+      transport: http(rpcUrl, { retryCount: 0, timeout: 12_000 }),
+    })
+
+  const readReceipt = (hash: `0x${string}`) =>
+    withRpcFallback(
+      (client) => client.getTransactionReceipt({ hash }),
+      {
+        rpcUrls,
+        mode: 'race',
+        operation: 'evm.getTransactionReceipt',
+        createClient,
+      },
+    )
 
   return {
     chainId: input.chainId,
@@ -38,24 +60,114 @@ export function createEvmChainTransport(input: {
       if (!signed.serialized.trim()) {
         throw new SendorTransportError('evm', 'signed transaction is empty')
       }
-      const hash = await input.publicClient.sendRawTransaction({
-        serializedTransaction: signed.serialized as `0x${string}`,
-      })
+      const hash = await withRpcFallback(
+        (client) =>
+          client.sendRawTransaction({
+            serializedTransaction: signed.serialized as `0x${string}`,
+          }),
+        {
+          rpcUrls,
+          mode: 'race',
+          operation: 'evm.sendRawTransaction',
+          createClient,
+        },
+      )
       return { hash }
     },
-    async waitForTransaction(hash: string): Promise<TxReceipt> {
-      const receipt = await input.publicClient.waitForTransactionReceipt({
-        hash: hash as `0x${string}`,
-      })
-      return {
-        chainType: 'evm',
-        hash: receipt.transactionHash,
-        chainId: input.chainId,
-        status: receipt.status,
-        blockNumber: receipt.blockNumber,
-        gasUsed: receipt.gasUsed,
-        logs: receipt.logs ?? [],
+    async waitForTransaction(
+      hash: string,
+      options?: WaitForTransactionOptions,
+    ): Promise<TxReceipt> {
+      const { intervalMs: startIntervalMs, maxIntervalMs } = receiptPollBounds(options?.poll)
+      const deadline = receiptDeadline(options?.timeout, now)
+      const txHash = hash as `0x${string}`
+      let intervalMs = startIntervalMs
+      let lastError: unknown
+
+      for (;;) {
+        if (pastDeadline(deadline, now)) throw new TransactionTimeout(hash, lastError)
+        try {
+          const receipt = await withDeadline(
+            readReceipt(txHash),
+            deadline,
+            now,
+            () => new TransactionTimeout(hash, lastError),
+          )
+          return {
+            chainType: 'evm',
+            hash: receipt.transactionHash,
+            chainId: input.chainId,
+            status: receipt.status,
+            blockNumber: receipt.blockNumber,
+            gasUsed: receipt.gasUsed,
+            logs: receipt.logs ?? [],
+          }
+        } catch (error) {
+          if (TransactionTimeout.matchesError(error)) throw error
+          lastError = error
+        }
+        if (pastDeadline(deadline, now)) throw new TransactionTimeout(hash, lastError)
+        const remaining = deadline == null ? intervalMs : deadline - now()
+        if (remaining <= 0) throw new TransactionTimeout(hash, lastError)
+        await sleep(Math.min(intervalMs, remaining))
+        intervalMs = Math.min(intervalMs * 2, maxIntervalMs)
       }
     },
+  }
+}
+
+function receiptPollBounds(poll: TransactionPollOptions | undefined): {
+  intervalMs: number
+  maxIntervalMs: number
+} {
+  const maxIntervalMs = positiveMs(poll?.maxIntervalMs, DEFAULT_RECEIPT_POLL_MAX_INTERVAL_MS)
+  const intervalMs = Math.min(
+    positiveMs(poll?.intervalMs, DEFAULT_RECEIPT_POLL_INTERVAL_MS),
+    maxIntervalMs,
+  )
+  return { intervalMs, maxIntervalMs }
+}
+
+function positiveMs(value: number | undefined, fallback: number): number {
+  if (value == null || !Number.isFinite(value) || value <= 0) return fallback
+  return value
+}
+
+function receiptDeadline(timeout: number | undefined, now: () => number): number | null {
+  if (timeout == null || !Number.isFinite(timeout) || timeout < 0) return null
+  return now() + timeout
+}
+
+function pastDeadline(deadline: number | null, now: () => number): boolean {
+  return deadline != null && now() >= deadline
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+async function withDeadline<T>(
+  work: Promise<T>,
+  deadline: number | null,
+  now: () => number,
+  timeoutError: () => TransactionTimeout,
+): Promise<T> {
+  if (deadline == null) return work
+  const remaining = deadline - now()
+  if (remaining <= 0) throw timeoutError()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(timeoutError())
+        }, remaining)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }

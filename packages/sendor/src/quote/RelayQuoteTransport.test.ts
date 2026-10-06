@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
+import { isEvmAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
-import type { CrossChainQuote, QuoteRequest, TokenRef } from '../types.js'
+import { isEvmPreparedSignature, type CrossChainQuote, type QuoteRequest, type TokenRef } from '../types.js'
 import { extractRelayOriginDeposit } from './extractRelayOriginTx.js'
+import {
+  HYPERLIQUID_PERPS_CHAIN_ID,
+  HYPERLIQUID_PERPS_USDC_ADDRESS,
+} from './hyperliquidPerps.js'
 import { RelayQuoteTransport } from './RelayQuoteTransport.js'
 
 const usdc: TokenRef = {
@@ -21,6 +26,39 @@ const solUsdc: TokenRef = {
   chainId: 792703809,
   address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   decimals: 6,
+}
+
+const perpsUsdc: TokenRef = {
+  chainId: HYPERLIQUID_PERPS_CHAIN_ID,
+  address: HYPERLIQUID_PERPS_USDC_ADDRESS,
+  decimals: 8,
+}
+
+const signedHex = `0x${'ab'.repeat(32)}${'11'.repeat(32)}1b`
+
+const sendAssetSign = {
+  signatureKind: 'eip712',
+  domain: {
+    name: 'HyperliquidSignTransaction',
+    version: '1',
+    chainId: HYPERLIQUID_PERPS_CHAIN_ID,
+    verifyingContract: '0x0000000000000000000000000000000000000000',
+  },
+  types: {
+    'HyperliquidTransaction:SendAsset': [
+      { name: 'destination', type: 'string' },
+      { name: 'amount', type: 'string' },
+      { name: 'type', type: 'string' },
+      { name: 'signatureChainId', type: 'string' },
+    ],
+  },
+  primaryType: 'HyperliquidTransaction:SendAsset',
+  value: {
+    type: 'sendAsset',
+    destination: '0x865eb9baa5492cef598adf7afb1038654fcb7081',
+    amount: '1.000000',
+    signatureChainId: '0x539',
+  },
 }
 
 function request(overrides?: Partial<QuoteRequest>): QuoteRequest {
@@ -93,7 +131,40 @@ describe('extractRelayOriginDeposit', () => {
         ],
         8453,
       ),
-    ).toThrow(SendorTransportError)
+    ).toThrow(/self-drive does not support/)
+  })
+
+  it('returns a Hyperliquid sendAsset signature instead of rejecting it', () => {
+    const prepared = extractRelayOriginDeposit(
+      [
+        {
+          id: 'deposit',
+          kind: 'signature',
+          requestId: 'req-hl',
+          items: [
+            {
+              status: 'incomplete',
+              data: {
+                sign: sendAssetSign,
+                post: {
+                  endpoint: '/exchange',
+                  method: 'POST',
+                  body: { nonce: 7 },
+                },
+              },
+            },
+          ],
+        },
+      ],
+      HYPERLIQUID_PERPS_CHAIN_ID,
+    )
+    expect(isEvmPreparedSignature(prepared)).toBe(true)
+    if (!isEvmPreparedSignature(prepared)) {
+      throw new Error('expected a signature step')
+    }
+    expect(prepared.id).toBe('deposit')
+    expect(prepared.typedData.primaryType).toBe('HyperliquidTransaction:SendAsset')
+    expect(prepared.signatureFormat).toBe('hyperliquid')
   })
 })
 
@@ -107,6 +178,20 @@ describe('RelayQuoteTransport', () => {
   it('can opt into same-chain quotes', () => {
     const transport = new RelayQuoteTransport({ sameChain: true })
     expect(transport.supports(request({ tokenOut: weth }))).toBe(true)
+  })
+
+  it('accepts Hyperliquid perps USDC without treating that id as an EVM address', () => {
+    expect(isEvmAddress(HYPERLIQUID_PERPS_USDC_ADDRESS)).toBe(false)
+    const transport = new RelayQuoteTransport()
+    expect(transport.supports(request({ tokenIn: perpsUsdc, tokenOut: usdc }))).toBe(true)
+    expect(
+      transport.supports(
+        request({
+          tokenIn: { ...perpsUsdc, chainId: 8453 },
+          tokenOut: solUsdc,
+        }),
+      ),
+    ).toBe(false)
   })
 
   it('does not support SVM origin', () => {
@@ -263,6 +348,131 @@ describe('RelayQuoteTransport', () => {
     }
     expect(result.signature).toBe(signature)
     expect(result.slot).toBeNull()
+  })
+
+  it('includes protocolVersion v2 and executes a sendAsset signature when requested', async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = []
+    const fetchImpl = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'POST' && url.includes('/quote/v2')) {
+        const body = JSON.parse(init.body ?? '{}') as Record<string, unknown>
+        expect(body.protocolVersion).toBe('v2')
+        expect(body.originChainId).toBe(HYPERLIQUID_PERPS_CHAIN_ID)
+        expect(body.originCurrency).toBe(HYPERLIQUID_PERPS_USDC_ADDRESS)
+        expect(body.destinationCurrency).toBe(usdc.address)
+        return jsonResponse({
+          details: { currencyOut: { amount: '990000' } },
+          steps: [
+            {
+              id: 'authorize',
+              kind: 'signature',
+              requestId: 'req-hl',
+              items: [
+                {
+                  status: 'incomplete',
+                  data: {
+                    sign: {
+                      domain: {
+                        name: 'RelayNonceMapping',
+                        version: '2',
+                        chainId: HYPERLIQUID_PERPS_CHAIN_ID,
+                        verifyingContract: '0x0000000000000000000000000000000000000000',
+                      },
+                      types: { NonceMapping: [{ name: 'nonce', type: 'uint256' }] },
+                      primaryType: 'NonceMapping',
+                      value: { nonce: 7 },
+                    },
+                    post: { endpoint: '/authorize', method: 'POST', body: { nonce: 7 } },
+                  },
+                },
+              ],
+            },
+            {
+              id: 'deposit',
+              kind: 'signature',
+              requestId: 'req-hl',
+              items: [
+                {
+                  status: 'incomplete',
+                  data: {
+                    sign: sendAssetSign,
+                    post: { endpoint: '/exchange', method: 'POST', body: { nonce: 7 } },
+                  },
+                },
+              ],
+            },
+          ],
+        })
+      }
+      if (init?.method === 'POST') {
+        posts.push({
+          url,
+          body: JSON.parse(init.body ?? '{}') as Record<string, unknown>,
+        })
+        return jsonResponse({ status: 'ok' })
+      }
+      return jsonResponse({ status: 'success', txHashes: ['0xdest'] })
+    })
+    const transport = new RelayQuoteTransport({
+      fetch: fetchImpl,
+      sleep: async () => undefined,
+    })
+    const quote = await transport.quote(
+      request({
+        protocolVersion: 'v2',
+        tokenIn: perpsUsdc,
+        tokenOut: usdc,
+      }),
+    )
+    expect(isEvmPreparedSignature(quote.prepared)).toBe(true)
+    if (!isEvmPreparedSignature(quote.prepared) || !quote.executeOrigin) {
+      throw new Error('expected a sendAsset signature step')
+    }
+    expect(quote.prepared.typedData.primaryType).toBe('HyperliquidTransaction:SendAsset')
+    expect(quote.prepared.typedData.message.type).toBe('sendAsset')
+
+    const submitted = await quote.executeOrigin(async () => signedHex)
+    expect(submitted.hash).toBe('req-hl')
+    expect(posts).toHaveLength(2)
+    expect(posts[0]?.url).toContain('/authorize')
+    expect(posts[0]?.url).toContain('signature=')
+    expect(posts[0]?.body.signature).toBe(signedHex)
+    expect(posts[1]?.url).toContain('/exchange')
+    expect(posts[1]?.body.signature).toMatchObject({ v: 27 })
+  })
+
+  it('quotes a token sale into Hyperliquid perps as an EVM deposit', async () => {
+    let quoteBody: Record<string, unknown> | undefined
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          quoteBody = JSON.parse(init.body ?? '{}') as Record<string, unknown>
+          return jsonResponse(relayQuoteBody)
+        }
+        return jsonResponse({ status: 'success' })
+      },
+      sleep: async () => undefined,
+    })
+    const quote = await transport.quote(
+      request({
+        tokenIn: usdc,
+        tokenOut: perpsUsdc,
+      }),
+    )
+    expect(quoteBody?.protocolVersion).toBeUndefined()
+    expect(quoteBody?.originCurrency).toBe(usdc.address)
+    expect(quoteBody?.destinationChainId).toBe(HYPERLIQUID_PERPS_CHAIN_ID)
+    expect(quoteBody?.destinationCurrency).toBe(HYPERLIQUID_PERPS_USDC_ADDRESS)
+    expect(quote.prepared).toMatchObject({ vm: 'evm', to: '0xdeposit', data: '0xddd' })
+    if (quote.kind !== 'cross-chain') {
+      throw new Error('expected a cross-chain quote')
+    }
+    expect(quote.destinationVm).toBe('evm')
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.chainId).toBe(HYPERLIQUID_PERPS_CHAIN_ID)
   })
 
   it('throws missing destination slot only after success with no destination tx', async () => {

@@ -21,24 +21,18 @@
   "sideEffects": false,
   "scripts": {
     "build": "../../node_modules/.bin/tsc -b --force",
-    "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "typecheck": "../../node_modules/.bin/tsc -b ../rpc --pretty false --force && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
     "test": "../../node_modules/.bin/vitest run"
   },
   "publishConfig": {
     "access": "public"
   },
-  "peerDependencies": {
-    "viem": ">=2"
-  },
-  "peerDependenciesMeta": {
-    "viem": {
-      "optional": true
-    }
-  },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "@solana/kit": "^8.4.0"
+    "@rallycash/rpc": "workspace:*",
+    "@solana/kit": "^8.4.0",
+    "viem": "^2.38.0"
   }
 }

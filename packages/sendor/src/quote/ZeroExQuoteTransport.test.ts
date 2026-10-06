@@ -1,11 +1,33 @@
+import { withRpcFallback, type RpcProvider } from '@rallycash/rpc'
 import { describe, expect, it, vi } from 'vitest'
 import { SendorConfigError, SendorNoChainError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
 import { Sendor } from '../Sendor.js'
 import { createSvmChainTransport } from '../svm/createSvmChainTransport.js'
 import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
+import type { SvmRpcLike } from '../svm/svmRpc.js'
 import type { QuoteRequest, TokenRef } from '../types.js'
 import { ZeroExQuoteTransport } from './ZeroExQuoteTransport.js'
+
+vi.mock('@rallycash/rpc', () => ({
+  withRpcFallback: vi.fn(),
+}))
+
+const rpcUrls = ['https://rpc-a.example']
+const provider: RpcProvider = { label: 'primary', rpcUrl: rpcUrls[0] ?? '', index: 0 }
+
+function solanaRpcStub(blockhash: string, lastValidBlockHeight: bigint): SvmRpcLike {
+  return {
+    getLatestBlockhash: () => ({
+      send: async () => ({
+        value: { blockhash, lastValidBlockHeight },
+      }),
+    }),
+    getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
+    sendTransaction: () => ({ send: async () => 'sig' }),
+    getTransaction: () => ({ send: async () => null }),
+  }
+}
 
 const usdc: TokenRef = {
   chainId: 8453,
@@ -193,21 +215,15 @@ describe('ZeroExQuoteTransport', () => {
       },
       taker,
     })
+    vi.mocked(withRpcFallback).mockImplementation(async (fn) =>
+      fn(solanaRpcStub(taker, 100n), provider),
+    )
     const missingChain = new Sendor({
       quoters: [transport],
       chains: [
         createSvmChainTransport({
           chainId: 1,
-          rpc: {
-            getLatestBlockhash: () => ({
-              send: async () => ({
-                value: { blockhash: taker, lastValidBlockHeight: 1n },
-              }),
-            }),
-            getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
-            sendTransaction: () => ({ send: async () => 'sig' }),
-            getTransaction: () => ({ send: async () => null }),
-          },
+          rpcUrls,
         }),
       ],
     })
@@ -218,19 +234,7 @@ describe('ZeroExQuoteTransport', () => {
       chains: [
         createSvmChainTransport({
           chainId: SOLANA_CHAIN_ID,
-          rpc: {
-            getLatestBlockhash: () => ({
-              send: async () => ({
-                value: {
-                  blockhash: taker,
-                  lastValidBlockHeight: 100n,
-                },
-              }),
-            }),
-            getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
-            sendTransaction: () => ({ send: async () => 'sig' }),
-            getTransaction: () => ({ send: async () => null }),
-          },
+          rpcUrls,
         }),
       ],
     })

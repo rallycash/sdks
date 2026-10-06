@@ -1,5 +1,5 @@
 import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import type { PreparedTx, SignedTx, WalletTransport } from '../types.js'
+import { isEvmPreparedSignature, type PreparedTx, type SignedTx, type WalletTransport } from '../types.js'
 
 export type EvmWalletClientLike = {
   account?: { address: string }
@@ -31,9 +31,11 @@ export function createEvmWalletTransport(input: {
     chainId: input.chainId,
     vm: 'evm',
     async signTransaction(prepared: PreparedTx): Promise<SignedTx> {
-      if (prepared.vm !== 'evm') {
+      if (prepared.vm !== 'evm' || isEvmPreparedSignature(prepared)) {
         throw new SendorWalletMismatchError(
-          `evm wallet cannot sign ${prepared.vm} transaction`,
+          prepared.vm !== 'evm'
+            ? `evm wallet cannot sign ${prepared.vm} transaction`
+            : 'evm wallet cannot sign a typed-data signature as a transaction',
         )
       }
       if (prepared.chainId !== input.chainId) {
