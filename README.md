@@ -30,4 +30,4 @@ yarn lint:errors
 
 `build`, `lint`, `changeset`, and `release` are the other scripts in [`package.json`](package.json).
 
-GitHub Actions: [`.github/README.md`](.github/README.md). Release notes for maintainers: [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions: [`.github/actions.md`](.github/actions.md). Release notes for maintainers: [CONTRIBUTING.md](CONTRIBUTING.md).

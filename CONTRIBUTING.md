@@ -2,7 +2,7 @@
 
 ## Releases
 
-CI checks and optional Claude review/fix workflows are documented in [`.github/README.md`](.github/README.md).
+CI checks and optional Claude review/fix workflows are documented in [`.github/actions.md`](.github/actions.md).
 
 Package releases are handled by maintainers via Changesets and CI on `main`. Contributors should not need npm publish credentials for day-to-day work.
 
