@@ -1,5 +1,5 @@
 {
-  "name": "sendor",
+  "name": "@rallycash/sendor",
   "version": "0.2.0",
   "description": "Inject-on-init swap SDK",
   "license": "MIT",
@@ -37,5 +37,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@solana/kit": "^8.4.0"
   }
 }

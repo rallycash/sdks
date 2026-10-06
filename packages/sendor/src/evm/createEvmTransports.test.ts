@@ -9,6 +9,8 @@ describe('createEvmChainTransport', () => {
     const waitForTransactionReceipt = vi.fn(async () => ({
       status: 'success' as const,
       transactionHash: '0xabc' as `0x${string}`,
+      blockNumber: 4n,
+      gasUsed: 21_000n,
     }))
     const chain = createEvmChainTransport({
       chainId: 8453,
@@ -19,9 +21,13 @@ describe('createEvmChainTransport', () => {
     const receipt = await chain.waitForTransaction('0xabc')
     expect(waitForTransactionReceipt).toHaveBeenCalledWith({ hash: '0xabc' })
     expect(receipt).toEqual({
+      chainType: 'evm',
       hash: '0xabc',
       chainId: 8453,
       status: 'success',
+      blockNumber: 4n,
+      gasUsed: 21_000n,
+      logs: [],
     })
   })
 
@@ -31,8 +37,10 @@ describe('createEvmChainTransport', () => {
         chainId: 0,
         publicClient: {
           waitForTransactionReceipt: async () => ({
-            status: 'success',
-            transactionHash: '0x1',
+            status: 'success' as const,
+            transactionHash: '0x1' as `0x${string}`,
+            blockNumber: 1n,
+            gasUsed: 1n,
           }),
         },
       }),
@@ -41,15 +49,15 @@ describe('createEvmChainTransport', () => {
 })
 
 describe('createEvmWalletTransport', () => {
-  it('sends through the injected wallet client', async () => {
-    const sendTransaction = vi.fn(async () => '0xsent' as `0x${string}`)
+  it('signs through the injected wallet client', async () => {
+    const signTransaction = vi.fn(async () => '0xsigned' as `0x${string}`)
     const wallet = createEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      walletClient: { sendTransaction },
+      walletClient: { signTransaction },
     })
 
-    const result = await wallet.send({
+    const result = await wallet.signTransaction({
       vm: 'evm',
       chainId: 8453,
       to: '0xto',
@@ -57,8 +65,8 @@ describe('createEvmWalletTransport', () => {
       value: 1n,
     })
 
-    expect(result.hash).toBe('0xsent')
-    expect(sendTransaction).toHaveBeenCalledWith({
+    expect(result).toEqual({ vm: 'evm', chainId: 8453, serialized: '0xsigned' })
+    expect(signTransaction).toHaveBeenCalledWith({
       to: '0xto',
       data: '0xdead',
       value: 1n,
@@ -70,7 +78,7 @@ describe('createEvmWalletTransport', () => {
       chainId: 1,
       walletClient: {
         account: { address: '0xaccount' },
-        sendTransaction: async () => '0x1',
+        signTransaction: async () => '0x1',
       },
     })
     expect(wallet.address).toBe('0xaccount')
@@ -80,25 +88,25 @@ describe('createEvmWalletTransport', () => {
     const wallet = createEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      walletClient: { sendTransaction: async () => '0x1' },
+      walletClient: { signTransaction: async () => '0x1' },
     })
 
     await expect(
-      wallet.send({ vm: 'svm', chainId: 8453, serialized: 'bytes' }),
+      wallet.signTransaction({ vm: 'svm', chainId: 8453, serialized: 'bytes' }),
     ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 })
 
 describe('createRemoteEvmWalletTransport', () => {
-  it('forwards the prepared transaction to the injected sender', async () => {
-    const sendTransaction = vi.fn(async () => ({ hash: '0xremote' }))
+  it('returns the signed transaction from the injected signer', async () => {
+    const signTransaction = vi.fn(async () => ({ serialized: '0xremote' }))
     const wallet = createRemoteEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      sendTransaction,
+      signTransaction,
     })
 
-    const result = await wallet.send({
+    const result = await wallet.signTransaction({
       vm: 'evm',
       chainId: 8453,
       to: '0xto',
@@ -106,8 +114,8 @@ describe('createRemoteEvmWalletTransport', () => {
       value: 2n,
     })
 
-    expect(result.hash).toBe('0xremote')
-    expect(sendTransaction).toHaveBeenCalledWith({
+    expect(result).toEqual({ vm: 'evm', chainId: 8453, serialized: '0xremote' })
+    expect(signTransaction).toHaveBeenCalledWith({
       to: '0xto',
       data: '0xdead',
       value: 2n,
@@ -120,17 +128,17 @@ describe('createRemoteEvmWalletTransport', () => {
       createRemoteEvmWalletTransport({
         chainId: 8453,
         address: '  ',
-        sendTransaction: async () => ({ hash: '0x1' }),
+        signTransaction: async () => ({ serialized: '0x1' }),
       }),
     ).toThrow(SendorConfigError)
 
     const wallet = createRemoteEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      sendTransaction: async () => ({ hash: '0x1' }),
+      signTransaction: async () => ({ serialized: '0x1' }),
     })
     await expect(
-      wallet.send({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
+      wallet.signTransaction({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
     ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 })

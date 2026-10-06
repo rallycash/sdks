@@ -1,12 +1,19 @@
-import { isEvmAddress } from '../address.js'
+import { isEvmAddress, isSolanaAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
+import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
 import type {
   EvmPreparedTx,
   Quote,
   QuoteRequest,
   QuoteTransport,
+  SvmCompilePending,
+  SvmPreparedTx,
 } from '../types.js'
+import {
+  compileZeroExSolanaSwap,
+  type ZeroExSolanaInstruction,
+} from './compileZeroExSolanaSwap.js'
 
 export const ZEROEX_API_BASE_URL = 'https://api.0x.org'
 
@@ -39,6 +46,12 @@ type ZeroExQuoteResponse = {
   }
 }
 
+type ZeroExSolanaSwapResponse = {
+  amount_out?: string
+  instructions?: ZeroExSolanaInstruction[]
+  address_lookup_tables?: string[]
+}
+
 export class ZeroExQuoteTransport implements QuoteTransport {
   readonly id = '0x'
   private readonly apiKey: string
@@ -62,20 +75,137 @@ export class ZeroExQuoteTransport implements QuoteTransport {
     this.excludedSources = config.excludedSources
   }
 
+  svmCompileChainId(request: QuoteRequest): number | undefined {
+    if (!this.supports(request)) return undefined
+    if (request.tokenIn.chainId !== SOLANA_CHAIN_ID) return undefined
+    return SOLANA_CHAIN_ID
+  }
+
   supports(request: QuoteRequest): boolean {
     if (request.tokenIn.chainId !== request.tokenOut.chainId) {
-      return false
-    }
-    if (!isEvmAddress(request.tokenIn.address) || !isEvmAddress(request.tokenOut.address)) {
       return false
     }
     if (this.chainIds && !this.chainIds.includes(request.tokenIn.chainId)) {
       return false
     }
-    return true
+    if (isEvmAddress(request.tokenIn.address) && isEvmAddress(request.tokenOut.address)) {
+      return true
+    }
+    return (
+      request.tokenIn.chainId === SOLANA_CHAIN_ID &&
+      isSolanaAddress(request.tokenIn.address) &&
+      isSolanaAddress(request.tokenOut.address)
+    )
   }
 
-  async quote(request: QuoteRequest): Promise<Quote> {
+  async quote(request: QuoteRequest): Promise<Quote | SvmCompilePending> {
+    if (
+      request.tokenIn.chainId === SOLANA_CHAIN_ID &&
+      request.tokenOut.chainId === SOLANA_CHAIN_ID
+    ) {
+      return this.quoteSolana(request)
+    }
+    return this.quoteEvm(request)
+  }
+
+  private async quoteSolana(request: QuoteRequest): Promise<SvmCompilePending> {
+    if (
+      !isSolanaAddress(request.tokenIn.address) ||
+      !isSolanaAddress(request.tokenOut.address) ||
+      (request.taker !== undefined && !isSolanaAddress(request.taker))
+    ) {
+      throw new SendorTransportError(this.id, 'Solana swap requires base58 addresses')
+    }
+    if (!request.taker) {
+      throw new SendorConfigError('ZeroExQuoteTransport.quote requires request.taker')
+    }
+
+    const slippageBps = request.slippageBps ?? this.slippageBps
+    const body: Record<string, unknown> = {
+      amount_in: request.amountIn.toString(),
+      taker: request.taker,
+      token_in: request.tokenIn.address,
+      token_out: request.tokenOut.address,
+      slippage_bps: slippageBps,
+    }
+    if (this.swapFee) {
+      const feeToken = this.swapFee.token ?? request.tokenIn.address
+      const side =
+        feeToken === request.tokenOut.address
+          ? 'buy'
+          : feeToken === request.tokenIn.address
+            ? 'sell'
+            : null
+      if (!side) {
+        throw new SendorConfigError('ZeroEx swap fee token must be the sell or buy mint')
+      }
+      body.swap_fee_ppm = String(this.swapFee.bps * 100)
+      body.swap_fee_recipient = this.swapFee.recipient
+      body.swap_fee_side = side
+    }
+    if (this.excludedSources?.length) {
+      body.disabled_sources = this.excludedSources
+    }
+
+    const response = (await jsonFetch(
+      this.fetchImpl,
+      this.id,
+      new URL('/solana/swap-instructions', this.baseUrl).toString(),
+      {
+        method: 'POST',
+        headers: { '0x-api-key': this.apiKey },
+        body,
+      },
+    )) as ZeroExSolanaSwapResponse
+
+    if (!response.amount_out || !response.instructions?.length) {
+      throw new SendorTransportError(
+        this.id,
+        '0x Solana swap is missing instructions or amount_out',
+      )
+    }
+
+    const instructions = response.instructions
+    const addressLookupTables = response.address_lookup_tables ?? []
+    const feePayer = request.taker
+    const expectedAmountOut = BigInt(response.amount_out)
+    return {
+      kind: 'svm-compile-pending',
+      originChainId: request.tokenIn.chainId,
+      compile: async (rpc) => {
+        const serialized = await compileZeroExSolanaSwap({
+          feePayer,
+          instructions,
+          addressLookupTables,
+          rpc,
+        })
+        const prepared: SvmPreparedTx = {
+          vm: 'svm',
+          chainId: request.tokenIn.chainId,
+          serialized,
+        }
+        return {
+          kind: 'same-chain',
+          source: this.id,
+          tokenIn: request.tokenIn,
+          tokenOut: request.tokenOut,
+          amountIn: request.amountIn,
+          expectedAmountOut,
+          originChainId: request.tokenIn.chainId,
+          originVm: 'svm',
+          prepared,
+        }
+      },
+    }
+  }
+
+  private async quoteEvm(request: QuoteRequest): Promise<Quote> {
+    if (!isEvmAddress(request.tokenIn.address) || !isEvmAddress(request.tokenOut.address)) {
+      throw new SendorTransportError(this.id, '0x EVM quote requires 0x addresses')
+    }
+    if (request.tokenIn.chainId !== request.tokenOut.chainId) {
+      throw new SendorTransportError(this.id, '0x quotes same-chain pairs only')
+    }
     if (!request.taker) {
       throw new SendorConfigError('ZeroExQuoteTransport.quote requires request.taker')
     }

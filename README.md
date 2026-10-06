@@ -8,21 +8,61 @@ GitHub: [`rallycash/sdks`](https://github.com/rallycash/sdks).
 
 | Package | Description |
 |---------|-------------|
-| [`sendor`](packages/sendor) | Class-based swap client with 0x and Relay quote transports |
+| [`@rallycash/sendor`](packages/sendor) | Class-based swap client with 0x (EVM and Solana), Jupiter, and Relay |
 
 ## Install
 
 Consume published packages from npm:
 
 ```bash
-yarn add sendor
+yarn add @rallycash/sendor
 ```
 
 ```bash
-npm install sendor
+npm install @rallycash/sendor
 ```
 
-See [`packages/sendor/README.md`](packages/sendor/README.md) for API usage.
+```ts
+import {
+  JupiterQuoteTransport,
+  Sendor,
+  SOLANA_CHAIN_ID,
+  ZeroExQuoteTransport,
+  createSvmChainTransport,
+  createSvmWalletTransport,
+} from "@rallycash/sendor"
+
+const chain = createSvmChainTransport({
+  chainId: SOLANA_CHAIN_ID,
+  rpc: solanaRpcUrl,
+})
+
+const sendor = new Sendor({
+  quoters: [
+    new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
+    new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
+  ],
+  chains: [chain],
+})
+
+const swap = await sendor.send({
+  quote,
+  wallet: createSvmWalletTransport({
+    chainId: SOLANA_CHAIN_ID,
+    address: solanaAddress,
+    signTransaction: async ({ serialized, chainId }) => {
+      const signed = await hostSign(serialized, chainId)
+      return { serialized: signed }
+    },
+  }),
+})
+
+const result = await swap.waitForSwapResult()
+```
+
+`waitForSwapResult()` is `SuccessResult | FailedResult`. Same-chain `amountOut` is parsed from the confirmed transaction, and each success includes `txReceipt`.
+
+See [`packages/sendor/README.md`](packages/sendor/README.md) for each method and the full result objects.
 
 ## Development
 
@@ -46,9 +86,9 @@ yarn test         # test all packages
 Run a script in a single workspace:
 
 ```bash
-yarn workspace sendor build
-yarn workspace sendor test
-yarn workspace sendor typecheck
+yarn workspace @rallycash/sendor build
+yarn workspace @rallycash/sendor test
+yarn workspace @rallycash/sendor typecheck
 ```
 
 Every package is inject-on-init. Host apps pass RPC and chain config. Libraries never read `process.env`.

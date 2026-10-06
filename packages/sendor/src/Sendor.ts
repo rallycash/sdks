@@ -1,20 +1,36 @@
 import {
+  classifySwapFailure,
+  landedSwapError,
+  slippageFromOutput,
+} from './classifySwapFailure.js'
+import {
   SendorConfigError,
   SendorNoChainError,
   SendorNoQuoterError,
   SendorNoWalletError,
   SendorQuoteError,
+  SendorTransportError,
   SendorWalletMismatchError,
+  SwapPreparationFailed,
+  TransactionTimeout,
 } from './errors.js'
 import { mergeHooks } from './mergeHooks.js'
+import { getAmountsReceivedFromBlockReceipt } from './evm/getAmountFromTransferLogs.js'
+import { getBalanceChange } from './svm/getBalanceChange.js'
+import type { SvmRpcLike } from './svm/svmRpc.js'
 import type {
   ChainTransport,
   ExecutedSwap,
+  FailedResult,
   Quote,
+  SwapConfirmation,
   QuoteRequest,
   QuoteTransport,
   SendInput,
   SendorConfig,
+  SignedTx,
+  SuccessResult,
+  SvmCompilePending,
   SwapHooks,
   SwapResult,
   TxReceipt,
@@ -67,7 +83,7 @@ export class Sendor {
     }
 
     const settled = await Promise.allSettled(
-      eligible.map((quoter) => quoter.quote(request)),
+      eligible.map((quoter) => this.quoteOne(quoter, request)),
     )
     const quotes: Quote[] = []
     const errors: unknown[] = []
@@ -80,12 +96,16 @@ export class Sendor {
     }
 
     if (quotes.length === 0) {
+      if (errors.length > 0 && errors.every((error) => error instanceof SendorNoChainError)) {
+        throw errors[0]
+      }
       throw new SendorQuoteError(errors)
     }
 
-    const quote = quotes.reduce((best, candidate) =>
+    const best = quotes.reduce((best, candidate) =>
       candidate.expectedAmountOut > best.expectedAmountOut ? candidate : best,
     )
+    const quote = bindSlippageBound(best, request.slippageBps)
 
     await this.hooks.onQuote?.({ quote })
     return quote
@@ -93,41 +113,89 @@ export class Sendor {
 
   async send(input: SendInput): Promise<ExecutedSwap> {
     const hooks = mergeHooks(this.hooks, input.hooks)
-    const wallet = input.wallet ?? this.defaultWallet
-    if (!wallet) {
-      throw new SendorNoWalletError()
-    }
-
     const { quote } = input
-    if (wallet.chainId !== quote.originChainId || wallet.vm !== quote.originVm) {
-      throw new SendorWalletMismatchError(
-        `wallet ${wallet.vm}:${wallet.chainId} does not match origin ${quote.originVm}:${quote.originChainId}`,
-      )
-    }
-    if (wallet.vm !== quote.prepared.vm) {
-      throw new SendorWalletMismatchError(
-        `wallet vm ${wallet.vm} does not match prepared tx vm ${quote.prepared.vm}`,
-      )
+
+    let wallet: WalletTransport
+    let chain: ChainTransport
+    let signed: SignedTx
+    try {
+      const selected = input.wallet ?? this.defaultWallet
+      if (!selected) {
+        throw new SendorNoWalletError()
+      }
+      wallet = selected
+      if (wallet.chainId !== quote.originChainId || wallet.vm !== quote.originVm) {
+        throw new SendorWalletMismatchError(
+          `wallet ${wallet.vm}:${wallet.chainId} does not match origin ${quote.originVm}:${quote.originChainId}`,
+        )
+      }
+      if (wallet.vm !== quote.prepared.vm) {
+        throw new SendorWalletMismatchError(
+          `wallet vm ${wallet.vm} does not match prepared tx vm ${quote.prepared.vm}`,
+        )
+      }
+
+      const registered = this.chains.get(chainKey(quote.originVm, quote.originChainId))
+      if (!registered) {
+        throw new SendorNoChainError(quote.originChainId, quote.originVm)
+      }
+      chain = registered
+
+      signed = await wallet.signTransaction(quote.prepared)
+      if (signed.vm !== wallet.vm || signed.chainId !== wallet.chainId) {
+        throw new SendorWalletMismatchError(
+          `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
+        )
+      }
+    } catch (error) {
+      throw preparationFailure(error)
     }
 
-    const chain = this.chains.get(chainKey(quote.originVm, quote.originChainId))
-    if (!chain) {
-      throw new SendorNoChainError(quote.originChainId, quote.originVm)
+    let hash: string
+    try {
+      const sent = await chain.sendTransaction(signed)
+      hash = sent.hash
+    } catch (error) {
+      if (isChainValidationError(error)) throw preparationFailure(error)
+      return failedSend({ quote, hooks, error })
     }
 
-    const { hash } = await wallet.send(quote.prepared)
+    const sentAt = Date.now()
     await hooks.onSubmitted?.({ quote, hash })
 
     const confirmation = this.confirmOrigin({ chain, hash, quote, hooks })
-    const result = this.settleResult({ confirmation, hash, quote, hooks })
+    const result = this.settleResult({
+      confirmation,
+      hash,
+      quote,
+      hooks,
+      taker: wallet.address,
+    })
     void result.catch(() => undefined)
 
     return {
       hash,
       quote,
+      sentAt,
       waitForConfirmation: () => confirmation,
-      waitForResult: () => result,
+      waitForSwapResult: () => result,
     }
+  }
+
+  private async quoteOne(quoter: QuoteTransport, request: QuoteRequest): Promise<Quote> {
+    const svmChainId = quoter.svmCompileChainId?.(request)
+    if (svmChainId !== undefined) this.svmRpcFor(svmChainId)
+    const result = await quoter.quote(request)
+    if (!isSvmCompilePending(result)) return result
+    return result.compile(this.svmRpcFor(result.originChainId))
+  }
+
+  private svmRpcFor(chainId: number): SvmRpcLike {
+    const chain = this.chains.get(chainKey('svm', chainId))
+    if (!chain || !hasSvmRpc(chain)) {
+      throw new SendorNoChainError(chainId, 'svm')
+    }
+    return chain.rpc
   }
 
   private async confirmOrigin({
@@ -140,10 +208,17 @@ export class Sendor {
     hash: string
     quote: Quote
     hooks: SwapHooks
-  }): Promise<TxReceipt> {
-    const receipt = await chain.waitForTransaction(hash)
-    await hooks.onOriginConfirmed?.({ quote, hash, receipt })
-    return receipt
+  }): Promise<SwapConfirmation> {
+    try {
+      const txReceipt = await chain.waitForTransaction(hash)
+      const confirmedAt = Date.now()
+      await hooks.onOriginConfirmed?.({ quote, hash, receipt: txReceipt })
+      return { txReceipt, confirmedAt }
+    } catch (error) {
+      const classified = classifySwapFailure(error, hash, quote.originVm)
+      if (TransactionTimeout.matchesError(classified)) throw classified
+      throw error
+    }
   }
 
   private async settleResult({
@@ -151,23 +226,194 @@ export class Sendor {
     hash,
     quote,
     hooks,
+    taker,
   }: {
-    confirmation: Promise<TxReceipt>
+    confirmation: Promise<SwapConfirmation>
     hash: string
     quote: Quote
     hooks: SwapHooks
+    taker: string
   }): Promise<SwapResult> {
+    let observed: SwapConfirmation | undefined
     try {
-      const receipt = await confirmation
+      observed = await confirmation
+      const receipt = observed.txReceipt
+      const landed = landedSwapError(receipt)
+      if (landed) {
+        const failed = toFailedResult(quote, transactionIdOf(receipt), landed, receipt)
+        await hooks.onFailed?.({ quote, error: failed.error })
+        return failed
+      }
       const filled =
         quote.kind === 'same-chain'
-          ? { quote, originHash: hash, receipt }
+          ? successFromReceipt(quote, receipt, taker)
           : await quote.waitForFill({ originHash: hash })
+      if (filled.status === 'failed') {
+        const error = classifySwapFailure(filled.error, filled.transactionId, quote.originVm)
+        const failed = error === filled.error ? filled : { ...filled, error }
+        await hooks.onFailed?.({ quote, error: failed.error })
+        return failed
+      }
+      const shortfall = slippageFromOutput(quote, filled.amountOut, filled.txReceipt)
+      if (shortfall) {
+        const failed = toFailedResult(
+          quote,
+          filled.transactionId,
+          shortfall,
+          filled.txReceipt,
+        )
+        await hooks.onFailed?.({ quote, error: failed.error })
+        return failed
+      }
       await hooks.onFilled?.(filled)
       return filled
     } catch (error) {
-      await hooks.onFailed?.({ quote, error })
-      throw error
+      const classified = classifySwapFailure(error, hash, quote.originVm)
+      if (TransactionTimeout.matchesError(classified)) {
+        await hooks.onFailed?.({ quote, error: classified })
+        throw classified
+      }
+      const failed = toFailedResult(quote, hash, classified, observed?.txReceipt)
+      await hooks.onFailed?.({ quote, error: failed.error })
+      return failed
     }
   }
+}
+
+function successFromReceipt(
+  quote: Quote,
+  receipt: TxReceipt,
+  taker: string,
+): SuccessResult {
+  if (receipt.chainType === 'evm') {
+    return {
+      chainType: 'evm',
+      status: 'success',
+      quote,
+      amountIn: quote.amountIn,
+      amountOut: getAmountsReceivedFromBlockReceipt(receipt, taker, quote.tokenOut.address),
+      chainId: receipt.chainId,
+      transactionId: receipt.hash,
+      hash: receipt.hash,
+      blockNumber: receipt.blockNumber,
+      gasUsed: receipt.gasUsed,
+      txReceipt: receipt,
+    }
+  }
+  if (!receipt.transaction) {
+    throw new SendorTransportError(
+      'svm',
+      `transaction ${receipt.signature} is missing parsed meta`,
+    )
+  }
+  const { change } = getBalanceChange({
+    transaction: receipt.transaction,
+    accountAddress: taker,
+    tokenAddress: quote.tokenOut.address,
+  })
+  return {
+    chainType: 'svm',
+    status: 'success',
+    quote,
+    amountIn: quote.amountIn,
+    amountOut: change,
+    chainId: receipt.chainId,
+    transactionId: receipt.signature,
+    signature: receipt.signature,
+    slot: receipt.slot,
+    confirmationStatus: receipt.confirmationStatus,
+    txReceipt: receipt,
+  }
+}
+
+function failedSend({
+  quote,
+  hooks,
+  error,
+}: {
+  quote: Quote
+  hooks: SwapHooks
+  error: unknown
+}): ExecutedSwap {
+  const failed = toFailedResult(quote, null, error)
+  const settled = (async () => {
+    await hooks.onFailed?.({ quote, error: failed.error })
+    return failed
+  })()
+  void settled.catch(() => undefined)
+  return {
+    hash: '',
+    quote,
+    sentAt: Date.now(),
+    waitForConfirmation: async () => {
+      await settled
+      throw failed.error
+    },
+    waitForSwapResult: () => settled,
+  }
+}
+
+function toFailedResult(
+  quote: Quote,
+  transactionId: string | null,
+  error: unknown,
+  txReceipt?: TxReceipt,
+): FailedResult {
+  return {
+    status: 'failed',
+    quote,
+    chainId: quote.originChainId,
+    transactionId,
+    error: classifySwapFailure(error, transactionId, quote.originVm),
+    ...(txReceipt ? { txReceipt } : {}),
+  }
+}
+
+function transactionIdOf(receipt: TxReceipt): string {
+  return receipt.chainType === 'evm' ? receipt.hash : receipt.signature
+}
+
+function bindSlippageBound(quote: Quote, slippageBps: number | undefined): Quote {
+  if (quote.minAmountOut != null || slippageBps == null) return quote
+  if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000) return quote
+  return {
+    ...quote,
+    minAmountOut: (quote.expectedAmountOut * BigInt(10_000 - slippageBps)) / 10_000n,
+  }
+}
+
+function preparationFailure(error: unknown): SwapPreparationFailed {
+  if (SwapPreparationFailed.matchesError(error)) return error
+  return new SwapPreparationFailed(error)
+}
+
+function isChainValidationError(error: unknown): boolean {
+  if (!(error instanceof SendorTransportError)) return false
+  const message = error.message
+  return (
+    message.includes('cannot send') ||
+    message.includes('does not match chain') ||
+    message.includes('signed transaction is empty') ||
+    message.includes('empty signature') ||
+    message.includes('did not return base64')
+  )
+}
+
+function isSvmCompilePending(
+  value: Quote | SvmCompilePending,
+): value is SvmCompilePending {
+  return value.kind === 'svm-compile-pending'
+}
+
+function hasSvmRpc(
+  chain: ChainTransport,
+): chain is ChainTransport & { rpc: SvmRpcLike } {
+  if (chain.vm !== 'svm' || !('rpc' in chain)) return false
+  const rpc = chain.rpc
+  return (
+    typeof rpc === 'object' &&
+    rpc !== null &&
+    'getLatestBlockhash' in rpc &&
+    typeof rpc.getLatestBlockhash === 'function'
+  )
 }

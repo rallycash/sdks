@@ -3,17 +3,25 @@ export type { EvmPublicClientLike } from './evm/createEvmChainTransport.js'
 export { createEvmWalletTransport } from './evm/createEvmWalletTransport.js'
 export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
 export { createRemoteEvmWalletTransport } from './evm/createRemoteEvmWalletTransport.js'
-export type { RemoteEvmSendTransaction } from './evm/createRemoteEvmWalletTransport.js'
+export type { RemoteEvmSignTransaction } from './evm/createRemoteEvmWalletTransport.js'
 export {
   SendorConfigError,
+  SendorError,
   SendorNoChainError,
   SendorNoQuoterError,
   SendorNoWalletError,
   SendorQuoteError,
   SendorTransportError,
   SendorWalletMismatchError,
+  SlippageExceeded,
+  SwapPreparationFailed,
+  TransactionDropped,
+  TransactionReverted,
+  TransactionTimeout,
 } from './errors.js'
 export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
+export { JupiterQuoteTransport, JUPITER_API_BASE_URL } from './quote/JupiterQuoteTransport.js'
+export type { JupiterQuoteTransportConfig } from './quote/JupiterQuoteTransport.js'
 export { RelayQuoteTransport, RELAY_API_BASE_URL } from './quote/RelayQuoteTransport.js'
 export type {
   RelayAppFee,
@@ -25,11 +33,23 @@ export type {
   ZeroExSwapFee,
 } from './quote/ZeroExQuoteTransport.js'
 export { Sendor } from './Sendor.js'
+export { createSvmChainTransport } from './svm/createSvmChainTransport.js'
+export type { SvmRpcLike } from './svm/createSvmChainTransport.js'
+export { createSvmWalletTransport } from './svm/createSvmWalletTransport.js'
+export type { SvmSignTransaction } from './svm/createSvmWalletTransport.js'
+export { SOLANA_CHAIN_ID } from './svm/solanaChainId.js'
 export type {
   ChainTransport,
+  ChainType,
   CrossChainQuote,
   EvmPreparedTx,
+  EvmSignedTx,
+  EvmSwapResult,
+  EvmTransferLog,
+  EvmTxReceipt,
   ExecutedSwap,
+  FailedResult,
+  SwapConfirmation,
   PreparedTx,
   Quote,
   QuoteRequest,
@@ -37,7 +57,13 @@ export type {
   SameChainQuote,
   SendInput,
   SendorConfig,
+  SignedTx,
+  SuccessResult,
+  SvmCompilePending,
   SvmPreparedTx,
+  SvmSignedTx,
+  SvmSwapResult,
+  SvmTxReceipt,
   SwapHooks,
   SwapResult,
   TokenRef,

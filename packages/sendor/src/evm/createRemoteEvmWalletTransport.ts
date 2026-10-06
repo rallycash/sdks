@@ -1,17 +1,17 @@
 import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import type { PreparedTx, WalletTransport } from '../types.js'
+import type { PreparedTx, SignedTx, WalletTransport } from '../types.js'
 
-export type RemoteEvmSendTransaction = (tx: {
+export type RemoteEvmSignTransaction = (tx: {
   to: string
   data?: string
   value?: bigint
   chainId: number
-}) => Promise<{ hash: string }>
+}) => Promise<{ serialized: string }>
 
 export function createRemoteEvmWalletTransport(input: {
   chainId: number
   address: string
-  sendTransaction: RemoteEvmSendTransaction
+  signTransaction: RemoteEvmSignTransaction
 }): WalletTransport {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createRemoteEvmWalletTransport requires a positive chainId')
@@ -24,10 +24,10 @@ export function createRemoteEvmWalletTransport(input: {
     address: input.address,
     chainId: input.chainId,
     vm: 'evm',
-    async send(prepared: PreparedTx) {
+    async signTransaction(prepared: PreparedTx): Promise<SignedTx> {
       if (prepared.vm !== 'evm') {
         throw new SendorWalletMismatchError(
-          `evm wallet cannot send ${prepared.vm} transaction`,
+          `evm wallet cannot sign ${prepared.vm} transaction`,
         )
       }
       if (prepared.chainId !== input.chainId) {
@@ -48,11 +48,15 @@ export function createRemoteEvmWalletTransport(input: {
       if (prepared.data) tx.data = prepared.data
       if (prepared.value !== undefined) tx.value = prepared.value
 
-      const sent = await input.sendTransaction(tx)
-      if (!sent.hash.trim()) {
-        throw new SendorConfigError('remote wallet send returned an empty hash')
+      const signed = await input.signTransaction(tx)
+      if (!signed.serialized.trim()) {
+        throw new SendorConfigError('remote wallet sign returned an empty transaction')
       }
-      return { hash: sent.hash }
+      return {
+        vm: 'evm',
+        chainId: prepared.chainId,
+        serialized: signed.serialized,
+      }
     },
   }
 }

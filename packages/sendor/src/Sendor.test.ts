@@ -8,7 +8,13 @@ import {
   SendorNoQuoterError,
   SendorNoWalletError,
   SendorQuoteError,
+  SendorTransportError,
   SendorWalletMismatchError,
+  SlippageExceeded,
+  SwapPreparationFailed,
+  TransactionDropped,
+  TransactionReverted,
+  TransactionTimeout,
 } from './errors.js'
 import { MockQuoteTransport } from './mock/MockQuoteTransport.js'
 import { Sendor } from './Sendor.js'
@@ -19,7 +25,6 @@ import type {
   QuoteTransport,
   SwapResult,
   TokenRef,
-  TxReceipt,
   WalletTransport,
 } from './types.js'
 
@@ -43,16 +48,21 @@ const solUsdc: TokenRef = {
   decimals: 6,
 }
 
-function request(
-  overrides?: Partial<QuoteRequest> & {
-    tokenIn?: TokenRef
-    tokenOut?: TokenRef
-  },
-): QuoteRequest {
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise
+  } catch (error) {
+    return error
+  }
+  throw new Error('expected promise to reject')
+}
+
+function request(overrides?: Partial<QuoteRequest>): QuoteRequest {
   return {
-    tokenIn: overrides?.tokenIn ?? usdc,
-    tokenOut: overrides?.tokenOut ?? weth,
-    amountIn: overrides?.amountIn ?? 1_000_000n,
+    tokenIn: usdc,
+    tokenOut: weth,
+    amountIn: 1_000_000n,
+    ...overrides,
   }
 }
 
@@ -60,8 +70,19 @@ function mockChain(chainId = 8453): ChainTransport {
   return {
     chainId,
     vm: 'evm',
+    async sendTransaction() {
+      return { hash: '0xhash' }
+    },
     async waitForTransaction(hash) {
-      return { hash, chainId, status: 'success' }
+      return {
+        chainType: 'evm' as const,
+        hash,
+        chainId,
+        status: 'success' as const,
+        blockNumber: 10n,
+        gasUsed: 21_000n,
+        logs: [],
+      }
     },
   }
 }
@@ -71,8 +92,8 @@ function mockWallet(chainId = 8453): WalletTransport {
     address: '0xwallet',
     chainId,
     vm: 'evm',
-    async send() {
-      return { hash: '0xhash' }
+    async signTransaction(prepared) {
+      return { vm: 'evm', chainId: prepared.chainId, serialized: '0xsigned' }
     },
   }
 }
@@ -221,13 +242,24 @@ describe('Sendor.quote', () => {
 })
 
 describe('Sendor.send', () => {
-  it('requires a wallet', async () => {
+  it('throws SwapPreparationFailed when the wallet is missing', async () => {
     const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
     })
     const quote = await sendor.quote(request())
-    await expect(sendor.send({ quote })).rejects.toBeInstanceOf(SendorNoWalletError)
+    const error = await rejectionOf(sendor.send({ quote }))
+
+    expect(SwapPreparationFailed.matchesError(error)).toBe(true)
+    if (!SwapPreparationFailed.matchesError(error)) {
+      throw new Error('expected SwapPreparationFailed')
+    }
+    expect(SendorNoWalletError.matchesError(error.cause)).toBe(true)
+    if (!SendorNoWalletError.matchesError(error.cause)) {
+      throw new Error('expected SendorNoWalletError cause')
+    }
+    expect(error.message).toContain(error.cause.message)
+    expect(error.message).toContain('send requires a wallet transport')
   })
 
   it('uses defaultWallet when send() omits wallet', async () => {
@@ -247,9 +279,18 @@ describe('Sendor.send', () => {
       chains: [mockChain()],
     })
     const quote = await sendor.quote(request())
-    await expect(
-      sendor.send({ quote, wallet: mockWallet(1) }),
-    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
+    const error = await rejectionOf(sendor.send({ quote, wallet: mockWallet(1) }))
+
+    expect(SwapPreparationFailed.matchesError(error)).toBe(true)
+    if (!SwapPreparationFailed.matchesError(error)) {
+      throw new Error('expected SwapPreparationFailed')
+    }
+    expect(SendorWalletMismatchError.matchesError(error.cause)).toBe(true)
+    if (!SendorWalletMismatchError.matchesError(error.cause)) {
+      throw new Error('expected SendorWalletMismatchError cause')
+    }
+    expect(error.message).toContain(error.cause.message)
+    expect(error.message).toContain('does not match origin')
   })
 
   it('rejects when the origin chain transport is missing', async () => {
@@ -258,9 +299,18 @@ describe('Sendor.send', () => {
       chains: [mockChain(1)],
     })
     const quote = await sendor.quote(request())
-    await expect(
-      sendor.send({ quote, wallet: mockWallet() }),
-    ).rejects.toBeInstanceOf(SendorNoChainError)
+    const error = await rejectionOf(sendor.send({ quote, wallet: mockWallet() }))
+
+    expect(SwapPreparationFailed.matchesError(error)).toBe(true)
+    if (!SwapPreparationFailed.matchesError(error)) {
+      throw new Error('expected SwapPreparationFailed')
+    }
+    expect(SendorNoChainError.matchesError(error.cause)).toBe(true)
+    if (!SendorNoChainError.matchesError(error.cause)) {
+      throw new Error('expected SendorNoChainError cause')
+    }
+    expect(error.message).toContain(error.cause.message)
+    expect(error.message).toContain('no chain transport registered')
   })
 
   it('runs hooks in submit then confirm then filled order', async () => {
@@ -298,7 +348,7 @@ describe('Sendor.send', () => {
       'constructor-submitted',
       'call-submitted',
     ])
-    await swap.waitForResult()
+    await swap.waitForSwapResult()
     expect(stages).toEqual([
       'constructor-submitted',
       'call-submitted',
@@ -316,32 +366,53 @@ describe('Sendor.send', () => {
     const quote = await sendor.quote(request())
     const swap = await sendor.send({ quote, wallet: mockWallet() })
 
-    const receipt = await swap.waitForConfirmation()
-    expect(receipt).toEqual({
+    const confirmation = await swap.waitForConfirmation()
+    expect(swap.sentAt).toEqual(expect.any(Number))
+    expect(confirmation.confirmedAt).toEqual(expect.any(Number))
+    expect(confirmation.confirmedAt).toBeGreaterThanOrEqual(swap.sentAt)
+    expect(confirmation.txReceipt).toEqual({
+      chainType: 'evm',
       hash: '0xhash',
       chainId: 8453,
       status: 'success',
+      blockNumber: 10n,
+      gasUsed: 21_000n,
+      logs: [],
     })
 
-    const result = await swap.waitForResult()
-    expect(result.originHash).toBe('0xhash')
+    const result = await swap.waitForSwapResult()
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.transactionId).toBe('0xhash')
+    expect(result.hash).toBe('0xhash')
+    expect(result.blockNumber).toBe(10n)
+    expect(result.gasUsed).toBe(21_000n)
     expect(result.quote.source).toBe('mock')
   })
 
   it('polls waitForFill on cross-chain quotes', async () => {
-    const destinationReceipt: TxReceipt = {
-      hash: '0xdest',
-      chainId: 792703809,
+    const waitForFill = vi.fn(async (): Promise<SwapResult> => ({
+      chainType: 'svm',
       status: 'success',
-    }
-    const waitForFill = vi.fn(
-      async (input: { originHash: string }): Promise<SwapResult> => ({
-        quote,
-        originHash: input.originHash,
-        destinationHash: '0xdest',
-        receipt: destinationReceipt,
-      }),
-    )
+      quote,
+      amountIn: quote.amountIn,
+      amountOut: quote.expectedAmountOut,
+      chainId: 792703809,
+      transactionId: 'svm-sig',
+      signature: 'svm-sig',
+      slot: 99,
+      confirmationStatus: 'confirmed',
+      txReceipt: {
+        chainType: 'svm',
+        signature: 'svm-sig',
+        chainId: 792703809,
+        slot: 99,
+        confirmationStatus: 'confirmed',
+        transaction: null,
+      },
+    }))
     const quote: CrossChainQuote = {
       kind: 'cross-chain',
       source: 'bridge',
@@ -366,10 +437,15 @@ describe('Sendor.send', () => {
       chains: [mockChain()],
     })
     const swap = await sendor.send({ quote, wallet: mockWallet() })
-    const result = await swap.waitForResult()
+    const result = await swap.waitForSwapResult()
 
     expect(waitForFill).toHaveBeenCalledWith({ originHash: '0xhash' })
-    expect(result.destinationHash).toBe('0xdest')
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'svm') {
+      throw new Error('expected an SVM success')
+    }
+    expect(result.signature).toBe('svm-sig')
+    expect(result.slot).toBe(99)
   })
 
   it('calls onFailed once when confirmation fails', async () => {
@@ -377,6 +453,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
       waitForTransaction: async () => {
         throw new Error('dropped')
       },
@@ -389,9 +466,316 @@ describe('Sendor.send', () => {
     const quote = await sendor.quote(request())
     const swap = await sendor.send({ quote, wallet: mockWallet() })
 
-    await expect(swap.waitForResult()).rejects.toThrow('dropped')
+    await expect(swap.waitForSwapResult()).resolves.toMatchObject({
+      status: 'failed',
+      transactionId: '0xhash',
+    })
+    const failed = await swap.waitForSwapResult()
+    expect(failed.status).toBe('failed')
+    if (failed.status !== 'failed') {
+      throw new Error('expected a failed result')
+    }
+    expect(TransactionDropped.matchesError(failed.error)).toBe(true)
+    if (!TransactionDropped.matchesError(failed.error)) {
+      throw new Error('expected TransactionDropped')
+    }
+    expect(failed.error.txHash).toBe('0xhash')
+    expect(failed.error.message).toContain('dropped')
+    expect(failed.error.cause).toBeInstanceOf(Error)
+    if (failed.error.cause instanceof Error) {
+      expect(failed.error.message).toContain(failed.error.cause.message)
+    }
     expect(onFailed).toHaveBeenCalledTimes(1)
     expect(onFailed.mock.calls[0]?.[0]?.quote).toBe(quote)
+  })
+
+  it('returns FailedResult when the origin receipt reverted', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm',
+        hash,
+        chainId: 8453,
+        status: 'reverted',
+        blockNumber: 11n,
+        gasUsed: 21_000n,
+        logs: [],
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') {
+      throw new Error('expected a failed result')
+    }
+    expect(TransactionReverted.matchesError(result.error)).toBe(true)
+    if (!TransactionReverted.matchesError(result.error)) {
+      throw new Error('expected TransactionReverted')
+    }
+    expect(result.error.txHash).toBe('0xhash')
+    expect(result.error.message).toContain('transaction 0xhash reverted')
+    expect(result.error.reason).toBeNull()
+    expect(SendorTransportError.matchesError(result.error)).toBe(false)
+    expect(result.transactionId).toBe('0xhash')
+    expect(result.txReceipt).toMatchObject({ status: 'reverted', hash: '0xhash' })
+  })
+
+  it('returns FailedResult for a Solana program error without throwing', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: 'svm-sig' }),
+      waitForTransaction: async () => ({
+        chainType: 'svm' as const,
+        signature: 'svm-sig',
+        chainId: 8453,
+        slot: 4,
+        confirmationStatus: 'confirmed' as const,
+        transaction: { meta: { err: { InstructionError: [0, 'Custom'] } } },
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(TransactionReverted.matchesError(result.error)).toBe(true)
+    if (!TransactionReverted.matchesError(result.error)) {
+      throw new Error('expected TransactionReverted')
+    }
+    expect(result.error.txHash).toBe('svm-sig')
+    expect(result.error.reason).toContain('InstructionError')
+  })
+
+  it('keeps the revert reason on FailedResult when the receipt reverts', async () => {
+    const revertReason = 'execution reverted: transfer amount exceeds balance'
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm' as const,
+        hash,
+        chainId: 8453,
+        status: 'reverted' as const,
+        blockNumber: 11n,
+        gasUsed: 21_000n,
+        logs: [],
+        revertReason,
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(TransactionReverted.matchesError(result.error)).toBe(true)
+    if (!TransactionReverted.matchesError(result.error)) {
+      throw new Error('expected TransactionReverted')
+    }
+    expect(result.error.reason).toBe(revertReason)
+    expect(result.error.message).toContain(revertReason)
+    await expect(swap.waitForConfirmation()).resolves.toMatchObject({
+      txReceipt: { status: 'reverted' },
+    })
+  })
+
+  it('throws TransactionTimeout when confirmation times out', async () => {
+    const cause = new Error('timed out waiting for signature 0xhash')
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async () => {
+        throw cause
+      },
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const thrown = await rejectionOf(swap.waitForConfirmation())
+
+    expect(TransactionTimeout.matchesError(thrown)).toBe(true)
+    if (!TransactionTimeout.matchesError(thrown)) {
+      throw new Error('expected TransactionTimeout')
+    }
+    expect(thrown.txHash).toBe('0xhash')
+    expect(thrown.message).toContain(cause.message)
+    expect(thrown.cause).toBe(cause)
+    await expect(swap.waitForSwapResult()).rejects.toBe(thrown)
+  })
+
+  it('returns SlippageExceeded when a revert reason is slippage', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm' as const,
+        hash,
+        chainId: 8453,
+        status: 'reverted' as const,
+        blockNumber: 11n,
+        gasUsed: 21_000n,
+        logs: [],
+        revertReason: 'TooMuchSlippage',
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(SlippageExceeded.matchesError(result.error)).toBe(true)
+    if (!SlippageExceeded.matchesError(result.error)) {
+      throw new Error('expected SlippageExceeded')
+    }
+    expect(result.error.reason).toBe('TooMuchSlippage')
+  })
+
+  it('returns SlippageExceeded when the filled amount is under the quote bound', async () => {
+    const transferTopic =
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm' as const,
+        hash,
+        chainId: 8453,
+        status: 'success' as const,
+        blockNumber: 10n,
+        gasUsed: 21_000n,
+        logs: [
+          {
+            address: weth.address,
+            topics: [
+              transferTopic,
+              '0x00000000000000000000000000000000000000000000000000000000000000aa',
+              '0x000000000000000000000000wallet',
+            ],
+            data: '0x01',
+          },
+        ],
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport({ expectedAmountOut: 1_000n })],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request({ slippageBps: 100 }))
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(SlippageExceeded.matchesError(result.error)).toBe(true)
+    if (!SlippageExceeded.matchesError(result.error)) {
+      throw new Error('expected SlippageExceeded')
+    }
+    expect(result.error.amountOut).toBe(1n)
+    expect(result.error.expectedMinAmountOut).toBe(990n)
+    expect(result.error.quotedAmountOut).toBe(1_000n)
+  })
+
+  it('does not throw from send() when broadcast reports a dropped transaction', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => {
+        throw new Error('transaction not found in mempool')
+      },
+      waitForTransaction: async () => {
+        throw new Error('should not wait')
+      },
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(TransactionDropped.matchesError(result.error)).toBe(true)
+    if (!TransactionDropped.matchesError(result.error)) {
+      throw new Error('expected TransactionDropped')
+    }
+    expect(result.error.message).toContain('transaction not found in mempool')
+    expect(swap.sentAt).toEqual(expect.any(Number))
+  })
+
+  it('parses amountOut from ERC20 transfer logs on the receipt', async () => {
+    const transferTopic =
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm',
+        hash,
+        chainId: 8453,
+        status: 'success',
+        blockNumber: 10n,
+        gasUsed: 21_000n,
+        logs: [
+          {
+            address: weth.address,
+            topics: [
+              transferTopic,
+              '0x00000000000000000000000000000000000000000000000000000000000000aa',
+              '0x000000000000000000000000wallet',
+            ],
+            data: '0x64',
+          },
+        ],
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport({ expectedAmountOut: 1n })],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.amountOut).toBe(100n)
+    expect(result.txReceipt.logs).toHaveLength(1)
+    expect(quote.expectedAmountOut).toBe(1n)
   })
 })
 
