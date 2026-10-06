@@ -1,5 +1,11 @@
 # sendor
 
+## 0.4.1
+
+### Patch Changes
+
+- Publish `@rallycash/rpc` as `0.1.0`. The 0.4.0 npm tarball depended on `workspace:*` and cannot be installed.
+
 ## 0.4.0
 
 ### Minor Changes
