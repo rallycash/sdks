@@ -80,6 +80,7 @@ export type {
   SwapConfirmation,
   PreparedTx,
   Quote,
+  QuoteAllowance,
   QuoteRequest,
   QuoteTransport,
   SameChainQuote,
