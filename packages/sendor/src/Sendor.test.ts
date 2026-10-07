@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  InsufficientBalance,
+  OutOfGas,
   SendorConfigError,
   SendorNoChainError,
   SendorNoQuoterError,
@@ -23,6 +25,7 @@ import type {
   CrossChainQuote,
   QuoteRequest,
   QuoteTransport,
+  SwapEvent,
   SwapResult,
   TokenRef,
   WalletTransport,
@@ -228,16 +231,81 @@ describe('Sendor.quote', () => {
     await expect(sendor.quote(request())).rejects.toBeInstanceOf(SendorQuoteError)
   })
 
-  it('runs constructor onQuote with the winning quote', async () => {
-    const onQuote = vi.fn()
+  it('emits requested, quoted, and prepared before returning the quote', async () => {
+    const events: SwapEvent[] = []
     const sendor = new Sendor({
       quoters: [new MockQuoteTransport({ id: 'mock' })],
       chains: [mockChain()],
-      hooks: { onQuote },
+      hooks: {
+        onSwapEvent: (event) => {
+          events.push(event)
+        },
+      },
     })
 
     const quote = await sendor.quote(request())
-    expect(onQuote).toHaveBeenCalledWith({ quote })
+    expect(events.map((event) => `${event.stage}:${event.status}`)).toEqual([
+      'requested:ok',
+      'quoted:ok',
+      'prepared:ok',
+    ])
+    expect(quote.timings?.requestedAt).toEqual(expect.any(Number))
+    expect(quote.timings?.quotePreparedAt).toBeGreaterThanOrEqual(quote.timings?.requestedAt ?? 0)
+    expect(quote.timings?.transactionPreparedAt).toBeGreaterThanOrEqual(
+      quote.timings?.quotePreparedAt ?? 0,
+    )
+    expect(events[1]?.quote).toBe(quote)
+    expect(events[1]?.at).toBe(quote.timings?.quotePreparedAt)
+    expect(events[2]?.at).toBe(quote.timings?.transactionPreparedAt)
+  })
+
+  it('does not let a slow quoted callback move prepared.at', async () => {
+    let quotedHookFinished = 0
+    const events: SwapEvent[] = []
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [mockChain()],
+      hooks: {
+        onSwapEvent: async (event) => {
+          events.push(event)
+          if (event.stage === 'quoted' && event.status === 'ok') {
+            await new Promise((resolve) => setTimeout(resolve, 30))
+            quotedHookFinished = Date.now()
+          }
+        },
+      },
+    })
+
+    await sendor.quote(request())
+    const prepared = events.find((event) => event.stage === 'prepared')
+    expect(prepared?.at).toEqual(expect.any(Number))
+    expect(prepared?.at ?? 0).toBeLessThan(quotedHookFinished)
+  })
+
+  it('emits quoted failed when every eligible quoter fails', async () => {
+    const events: SwapEvent[] = []
+    const failing: QuoteTransport = {
+      id: 'fail',
+      supports: () => true,
+      quote: async () => {
+        throw new Error('boom')
+      },
+    }
+    const sendor = new Sendor({
+      quoters: [failing],
+      chains: [mockChain()],
+      hooks: {
+        onSwapEvent: (event) => {
+          events.push(event)
+        },
+      },
+    })
+
+    await expect(sendor.quote(request())).rejects.toBeInstanceOf(SendorQuoteError)
+    expect(events.map((event) => `${event.stage}:${event.status}`)).toEqual([
+      'requested:ok',
+      'quoted:failed',
+    ])
   })
 })
 
@@ -313,17 +381,16 @@ describe('Sendor.send', () => {
     expect(error.message).toContain('no chain transport registered')
   })
 
-  it('runs hooks in submit then confirm then filled order', async () => {
-    const stages: string[] = []
+  it('emits the same stage order for a same-chain success', async () => {
+    const events: SwapEvent[] = []
+    const sources: string[] = []
     const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [mockChain()],
       hooks: {
-        onSubmitted: () => {
-          stages.push('constructor-submitted')
-        },
-        onFilled: () => {
-          stages.push('constructor-filled')
+        onSwapEvent: (event) => {
+          events.push(event)
+          sources.push(`constructor:${event.stage}`)
         },
       },
     })
@@ -332,29 +399,40 @@ describe('Sendor.send', () => {
       quote,
       wallet: mockWallet(),
       hooks: {
-        onSubmitted: () => {
-          stages.push('call-submitted')
-        },
-        onOriginConfirmed: () => {
-          stages.push('origin')
-        },
-        onFilled: () => {
-          stages.push('call-filled')
+        onSwapEvent: (event) => {
+          sources.push(`call:${event.stage}`)
         },
       },
     })
+    const result = await swap.waitForSwapResult()
 
-    expect(stages.slice(0, 2)).toEqual([
-      'constructor-submitted',
-      'call-submitted',
+    expect(events.map((event) => `${event.stage}:${event.status}`)).toEqual([
+      'requested:ok',
+      'quoted:ok',
+      'prepared:ok',
+      'signed:ok',
+      'submitted:ok',
+      'confirmed:ok',
+      'filled:ok',
     ])
-    await swap.waitForSwapResult()
-    expect(stages).toEqual([
-      'constructor-submitted',
-      'call-submitted',
-      'origin',
-      'constructor-filled',
-      'call-filled',
+    for (let index = 1; index < events.length; index += 1) {
+      const previous = events[index - 1]?.at ?? 0
+      const current = events[index]?.at ?? 0
+      expect(current).toBeGreaterThanOrEqual(previous)
+    }
+    expect(swap.sentAt).toBe(swap.timings.submittedAt)
+    expect(swap.timings.signedAt).toEqual(expect.any(Number))
+    expect(swap.timings.requestedAt).toBe(quote.timings?.requestedAt)
+    expect(result.status).toBe('success')
+    if (result.status !== 'success') throw new Error('expected a success')
+    expect(result.filledAt).toBe(events[6]?.at)
+    expect(sources.filter((source) => source.endsWith(':submitted'))).toEqual([
+      'constructor:submitted',
+      'call:submitted',
+    ])
+    expect(sources.filter((source) => source.endsWith(':filled'))).toEqual([
+      'constructor:filled',
+      'call:filled',
     ])
   })
 
@@ -482,6 +560,7 @@ describe('Sendor.send', () => {
         hash: '0xdest',
         blockNumber: 1n,
         gasUsed: 1n,
+        filledAt: 1,
         txReceipt: {
           chainType: 'evm',
           hash: '0xdest',
@@ -523,6 +602,7 @@ describe('Sendor.send', () => {
       signature: 'svm-sig',
       slot: 99,
       confirmationStatus: 'confirmed',
+      filledAt: 1,
       txReceipt: {
         chainType: 'svm',
         signature: 'svm-sig',
@@ -567,8 +647,83 @@ describe('Sendor.send', () => {
     expect(result.slot).toBe(99)
   })
 
-  it('calls onFailed once when confirmation fails', async () => {
-    const onFailed = vi.fn()
+  it('emits the same stages for a cross-chain success, with fill after confirmation', async () => {
+    const events: SwapEvent[] = []
+    const waitForFill = vi.fn(async (): Promise<SwapResult> => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return {
+        chainType: 'svm',
+        status: 'success',
+        quote,
+        amountIn: quote.amountIn,
+        amountOut: quote.expectedAmountOut,
+        chainId: 792703809,
+        transactionId: 'svm-sig',
+        signature: 'svm-sig',
+        slot: 99,
+        confirmationStatus: 'confirmed',
+        filledAt: 1,
+        txReceipt: {
+          chainType: 'svm',
+          signature: 'svm-sig',
+          chainId: 792703809,
+          slot: 99,
+          confirmationStatus: 'confirmed',
+          transaction: null,
+        },
+      }
+    })
+    const quote: CrossChainQuote = {
+      kind: 'cross-chain',
+      source: 'bridge',
+      tokenIn: usdc,
+      tokenOut: solUsdc,
+      amountIn: 1_000_000n,
+      expectedAmountOut: 999_000n,
+      originChainId: 8453,
+      originVm: 'evm',
+      destinationChainId: 792703809,
+      destinationVm: 'svm',
+      prepared: { vm: 'evm', chainId: 8453, to: '0xbridge', data: '0x' },
+      waitForFill,
+    }
+    const quoter: QuoteTransport = {
+      id: 'bridge',
+      supports: (req) => req.tokenIn.chainId !== req.tokenOut.chainId,
+      quote: async () => quote,
+    }
+    const sendor = new Sendor({
+      quoters: [quoter],
+      chains: [mockChain()],
+      hooks: {
+        onSwapEvent: (event) => {
+          events.push(event)
+        },
+      },
+    })
+    const priced = await sendor.quote({
+      tokenIn: usdc,
+      tokenOut: solUsdc,
+      amountIn: 1_000_000n,
+    })
+    await sendor.send({ quote: priced, wallet: mockWallet() }).then((swap) => swap.waitForSwapResult())
+
+    expect(events.map((event) => `${event.stage}:${event.status}`)).toEqual([
+      'requested:ok',
+      'quoted:ok',
+      'prepared:ok',
+      'signed:ok',
+      'submitted:ok',
+      'confirmed:ok',
+      'filled:ok',
+    ])
+    const confirmed = events.find((event) => event.stage === 'confirmed')
+    const filled = events.find((event) => event.stage === 'filled')
+    expect(filled?.at ?? 0).toBeGreaterThan(confirmed?.at ?? 0)
+  })
+
+  it('emits confirmed failed once when confirmation fails', async () => {
+    const events: SwapEvent[] = []
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
@@ -580,7 +735,11 @@ describe('Sendor.send', () => {
     const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [chain],
-      hooks: { onFailed },
+      hooks: {
+        onSwapEvent: (event) => {
+          events.push(event)
+        },
+      },
     })
     const quote = await sendor.quote(request())
     const swap = await sendor.send({ quote, wallet: mockWallet() })
@@ -604,8 +763,16 @@ describe('Sendor.send', () => {
     if (failed.error.cause instanceof Error) {
       expect(failed.error.message).toContain(failed.error.cause.message)
     }
-    expect(onFailed).toHaveBeenCalledTimes(1)
-    expect(onFailed.mock.calls[0]?.[0]?.quote).toBe(quote)
+    expect(events.map((event) => `${event.stage}:${event.status}`)).toEqual([
+      'requested:ok',
+      'quoted:ok',
+      'prepared:ok',
+      'signed:ok',
+      'submitted:ok',
+      'confirmed:failed',
+    ])
+    expect(events[5]?.quote).toBe(quote)
+    expect(events.some((event) => event.stage === 'filled')).toBe(false)
   })
 
   it('returns FailedResult when the origin receipt reverted', async () => {
@@ -746,6 +913,7 @@ describe('Sendor.send', () => {
   })
 
   it('returns SlippageExceeded when a revert reason is slippage', async () => {
+    const events: SwapEvent[] = []
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
@@ -764,6 +932,11 @@ describe('Sendor.send', () => {
     const sendor = new Sendor({
       quoters: [new MockQuoteTransport()],
       chains: [chain],
+      hooks: {
+        onSwapEvent: (event) => {
+          events.push(event)
+        },
+      },
     })
     const quote = await sendor.quote(request())
     const swap = await sendor.send({ quote, wallet: mockWallet() })
@@ -776,6 +949,79 @@ describe('Sendor.send', () => {
       throw new Error('expected SlippageExceeded')
     }
     expect(result.error.reason).toBe('TooMuchSlippage')
+    const failedAt = events.findIndex(
+      (event) => event.stage === 'filled' && event.status === 'failed',
+    )
+    expect(failedAt).toBeGreaterThanOrEqual(0)
+    expect(events.slice(failedAt + 1).some((event) => event.status === 'ok')).toBe(false)
+    expect(events.some((event) => event.stage === 'confirmed' && event.status === 'ok')).toBe(true)
+  })
+
+  it('returns OutOfGas from a reverted receipt that consumed at least 95% of gasLimit', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm' as const,
+        hash,
+        chainId: 8453,
+        status: 'reverted' as const,
+        blockNumber: 11n,
+        gasUsed: 95n,
+        gasLimit: 100n,
+        logs: [],
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(OutOfGas.matchesError(result.error)).toBe(true)
+    if (!OutOfGas.matchesError(result.error)) throw new Error('expected OutOfGas')
+    expect(result.error.gasUsed).toBe(95n)
+    expect(result.error.gasLimit).toBe(100n)
+  })
+
+  it('returns InsufficientBalance when the taker balance is below amountIn', async () => {
+    const chain: ChainTransport = {
+      chainId: 8453,
+      vm: 'evm',
+      sendTransaction: async () => ({ hash: '0xhash' }),
+      readTokenBalance: async () => 1n,
+      waitForTransaction: async (hash) => ({
+        chainType: 'evm' as const,
+        hash,
+        chainId: 8453,
+        status: 'reverted' as const,
+        blockNumber: 11n,
+        gasUsed: 10n,
+        gasLimit: 100n,
+        logs: [],
+      }),
+    }
+    const sendor = new Sendor({
+      quoters: [new MockQuoteTransport()],
+      chains: [chain],
+    })
+    const quote = await sendor.quote(request())
+    const swap = await sendor.send({ quote, wallet: mockWallet() })
+    const result = await swap.waitForSwapResult()
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') throw new Error('expected a failed result')
+    expect(InsufficientBalance.matchesError(result.error)).toBe(true)
+    if (!InsufficientBalance.matchesError(result.error)) {
+      throw new Error('expected InsufficientBalance')
+    }
+    expect(result.error.balance).toBe(1n)
+    expect(result.error.amountIn).toBe(1_000_000n)
   })
 
   it('returns SlippageExceeded when the filled amount is under the quote bound', async () => {

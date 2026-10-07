@@ -11,6 +11,8 @@ export {
   SendorNoWalletError,
   SendorQuoteError,
   SendorTransportError,
+  InsufficientBalance,
+  OutOfGas,
   SendorWalletMismatchError,
   SlippageExceeded,
   SwapPreparationFailed,
@@ -39,6 +41,17 @@ export type {
   RelayAppFee,
   RelayQuoteTransportConfig,
 } from './quote/RelayQuoteTransport.js'
+export { UniswapQuoteTransport } from './quote/UniswapQuoteTransport.js'
+export type {
+  UniswapQuoteTransportConfig,
+  UniswapSimulationClient,
+} from './quote/UniswapQuoteTransport.js'
+export type { UniswapProtocol, UniswapSwapHop, UniswapSwapPath } from './quote/encodeUniswapSwap.js'
+export {
+  UNISWAP_CHAIN_CONTRACTS,
+  uniswapChainContracts,
+} from './quote/uniswapContracts.js'
+export type { UniswapChainContracts } from './quote/uniswapContracts.js'
 export { ZeroExQuoteTransport, ZEROEX_API_BASE_URL } from './quote/ZeroExQuoteTransport.js'
 export type {
   ZeroExQuoteTransportConfig,
@@ -79,8 +92,12 @@ export type {
   SvmSignedTx,
   SvmSwapResult,
   SvmTxReceipt,
+  SwapEvent,
+  SwapEventStatus,
   SwapHooks,
   SwapResult,
+  SwapStage,
+  SwapTimings,
   TokenRef,
   TransactionPollOptions,
   WaitForTransactionOptions,

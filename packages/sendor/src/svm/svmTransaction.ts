@@ -12,6 +12,7 @@ export type SvmParsedTransaction = {
   meta?: {
     fee?: number
     err?: unknown
+    logMessages?: readonly string[]
     preBalances?: readonly number[]
     postBalances?: readonly number[]
     preTokenBalances?: readonly SvmTokenBalance[]

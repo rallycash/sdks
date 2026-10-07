@@ -111,6 +111,7 @@ export type EvmTxReceipt = {
   status: 'success' | 'reverted'
   blockNumber: bigint
   gasUsed: bigint
+  gasLimit?: bigint
   logs: readonly EvmTransferLog[]
   revertReason?: string | null
 }
@@ -135,6 +136,7 @@ type SwapResultBase = {
   chainId: number
   transactionId: string
   status: 'success'
+  filledAt: number
 }
 
 export type EvmSwapResult = SwapResultBase & {
@@ -176,6 +178,7 @@ type QuoteBase = {
   originChainId: number
   originVm: Vm
   prepared: PreparedTx
+  timings?: SwapTimings
   executeOrigin?: (
     signTypedData: (typedData: Eip712TypedData) => Promise<string>,
   ) => Promise<{ hash: string }>
@@ -217,11 +220,18 @@ export type WaitForTransactionOptions = {
   poll?: TransactionPollOptions
 }
 
+export type TokenBalanceRead = {
+  tokenAddress: string
+  walletAddress: string
+  blockNumber: bigint
+}
+
 export type ChainTransport = {
   chainId: number
   vm: Vm
   sendTransaction(signed: SignedTx): Promise<{ hash: string }>
   waitForTransaction(hash: string, options?: WaitForTransactionOptions): Promise<TxReceipt>
+  readTokenBalance?(input: TokenBalanceRead): Promise<bigint>
 }
 
 export type WalletTransport = {
@@ -232,16 +242,38 @@ export type WalletTransport = {
   signTypedData?(typedData: Eip712TypedData): Promise<string>
 }
 
+export type SwapStage =
+  | 'requested'
+  | 'quoted'
+  | 'prepared'
+  | 'signed'
+  | 'submitted'
+  | 'confirmed'
+  | 'filled'
+
+export type SwapEventStatus = 'ok' | 'failed'
+
+export type SwapTimings = {
+  requestedAt?: number
+  quotePreparedAt?: number
+  transactionPreparedAt?: number
+  signedAt?: number
+  submittedAt?: number
+  confirmedAt?: number
+  filledAt?: number
+}
+
+export type SwapEvent = {
+  stage: SwapStage
+  status: SwapEventStatus
+  at: number
+  quote?: Quote
+  hash?: string
+  error?: unknown
+}
+
 export type SwapHooks = {
-  onQuote?: (ctx: { quote: Quote }) => void | Promise<void>
-  onSubmitted?: (ctx: { quote: Quote; hash: string }) => void | Promise<void>
-  onOriginConfirmed?: (ctx: {
-    quote: Quote
-    hash: string
-    receipt: TxReceipt
-  }) => void | Promise<void>
-  onFilled?: (ctx: SuccessResult) => void | Promise<void>
-  onFailed?: (ctx: { quote: Quote; error: unknown }) => void | Promise<void>
+  onSwapEvent?: (event: SwapEvent) => void | Promise<void>
 }
 
 export type SendorConfig = {
@@ -266,6 +298,7 @@ export type ExecutedSwap = {
   hash: string
   quote: Quote
   sentAt: number
+  timings: SwapTimings
   waitForConfirmation: (options?: WaitForTransactionOptions) => Promise<SwapConfirmation>
   waitForSwapResult: () => Promise<SwapResult>
 }
