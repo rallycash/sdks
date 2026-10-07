@@ -42,6 +42,7 @@
     "viem": "^2.38.0"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
     "@rallycash/rpc": "workspace:*",
     "@solana/kit": "^8.4.0"
   }
