@@ -1,5 +1,11 @@
 # sendor
 
+## 0.6.2
+
+### Patch Changes
+
+- 827d1ea: Quotes include an ERC-20 allowance spender and amount, and OKX EVM quotes request `approveTransaction=true`.
+
 ## 0.6.1
 
 ### Patch Changes
