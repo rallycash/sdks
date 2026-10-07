@@ -168,6 +168,12 @@ export type FailedResult = {
 
 export type SwapResult = SuccessResult | FailedResult
 
+/** ERC-20 spender and raw amount the quote will pull. Null when no approval is required. */
+export type QuoteAllowance = {
+  spender: string
+  amount: bigint
+}
+
 type QuoteBase = {
   source: string
   tokenIn: TokenRef
@@ -177,6 +183,8 @@ type QuoteBase = {
   minAmountOut?: bigint
   originChainId: number
   originVm: Vm
+  /** Set by quoters that know the ERC-20 allowance. SVM quotes use null. */
+  allowance?: QuoteAllowance | null
   prepared: PreparedTx
   timings?: SwapTimings
   executeOrigin?: (

@@ -76,15 +76,23 @@ function solanaRequest(overrides?: Partial<QuoteRequest>): QuoteRequest {
 
 function swapBody(input: {
   toTokenAmount: string
-  tx: Record<string, string>
+  tx: Record<string, unknown>
+  fromTokenAmount?: string
+  signatureData?: unknown[]
 }) {
   return {
     code: '0',
     msg: '',
     data: [
       {
-        routerResult: { toTokenAmount: input.toTokenAmount },
-        tx: input.tx,
+        routerResult: {
+          toTokenAmount: input.toTokenAmount,
+          ...(input.fromTokenAmount ? { fromTokenAmount: input.fromTokenAmount } : {}),
+        },
+        tx: {
+          ...input.tx,
+          ...(input.signatureData ? { signatureData: input.signatureData } : {}),
+        },
       },
     ],
   }
@@ -165,6 +173,7 @@ describe('OkxQuoteTransport', () => {
       expect(url).toContain(`fromTokenAddress=${evmUsdc.address}`)
       expect(url).toContain('amount=1000000')
       expect(url).toContain('slippagePercent=0.5')
+      expect(url).toContain('approveTransaction=true')
       return jsonResponse(
         swapBody({
           toTokenAmount: '900',
@@ -187,12 +196,45 @@ describe('OkxQuoteTransport', () => {
       to: '0x5E1f62Dac767b0491e3CE72469C217365D5B48cC',
       data: '0xabcdef',
     })
+    expect(quote.allowance).toBeNull()
+  })
+
+  it('puts the OKX approve contract and amount on the quote', async () => {
+    const approveContract = '0x40aA958dd87FC8305b97f2BA922CDdCa374bcD7f'
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(
+        swapBody({
+          toTokenAmount: '900',
+          tx: {
+            to: '0x5E1f62Dac767b0491e3CE72469C217365D5B48cC',
+            data: '0xabcdef',
+            value: '0',
+          },
+          fromTokenAmount: '2000000',
+          signatureData: [
+            JSON.stringify({
+              approveContract,
+              approveTxCalldata:
+                '0x095ea7b300000000000000000000000040aa958dd87fc8305b97f2ba922cddca374bcd7f0000000000000000000000000000000000000000000000000000000000989680',
+            }),
+          ],
+        }),
+      ),
+    )
+    const transport = new OkxQuoteTransport({ ...credentials, fetch: fetchImpl })
+    const quote = await transport.quote(evmRequest())
+    expect(quote.allowance).toEqual({
+      spender: approveContract,
+      amount: 10_000_000n,
+    })
+    expect(quote.prepared.vm === 'evm' && quote.prepared.to).not.toBe(approveContract)
   })
 
   it('maps a Solana swap to a base64 serialized transaction', async () => {
     const fetchImpl = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
       expect(url).toContain(`chainIndex=${OKX_SOLANA_CHAIN_INDEX}`)
       expect(url).not.toContain(`chainIndex=${SOLANA_CHAIN_ID}`)
+      expect(url).not.toContain('approveTransaction=')
       expect(init?.headers?.['OK-ACCESS-KEY']).toBe('okx-key')
       expect(init?.headers?.['OK-ACCESS-PASSPHRASE']).toBe('okx-passphrase')
       expect(init?.headers?.['OK-ACCESS-SIGN']).toBeTruthy()
@@ -218,6 +260,7 @@ describe('OkxQuoteTransport', () => {
       chainId: SOLANA_CHAIN_ID,
       serialized: 'AQ==',
     })
+    expect(quote.allowance).toBeNull()
   })
 
   it('turns an OKX error into a Sendor quote error named okx', async () => {

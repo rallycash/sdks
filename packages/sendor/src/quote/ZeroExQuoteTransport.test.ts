@@ -145,8 +145,29 @@ describe('ZeroExQuoteTransport', () => {
       to: '0xdef1c0ded9bec7f1a1670819833240f027b25eff',
       data: '0xswap',
     })
+    expect(quote.allowance).toBeNull()
     expect(fetchImpl.mock.calls[0]?.[1]?.headers?.['0x-api-key']).toBe('key')
     expect(fetchImpl.mock.calls[0]?.[1]?.headers?.['0x-version']).toBe('v2')
+  })
+
+  it('puts the 0x allowance spender and sell amount on the quote', async () => {
+    const spender = '0x0000000000001ff3684f28c67538d4d072c22734'
+    const transport = new ZeroExQuoteTransport({
+      apiKey: 'key',
+      fetch: async () =>
+        jsonResponse({
+          buyAmount: '1',
+          sellAmount: '2500000',
+          issues: { allowance: { spender } },
+          transaction: {
+            to: '0xdef1c0ded9bec7f1a1670819833240f027b25eff',
+            data: '0xswap',
+            value: '0',
+          },
+        }),
+    })
+    const quote = await transport.quote(request())
+    expect(quote.allowance).toEqual({ spender, amount: 2_500_000n })
   })
 
   it('includes native value when 0x returns one', async () => {

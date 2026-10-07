@@ -5,7 +5,14 @@ import { isEvmAddress, isSolanaAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
 import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
-import type { EvmPreparedTx, Quote, QuoteRequest, QuoteTransport, SvmPreparedTx } from '../types.js'
+import type {
+  EvmPreparedTx,
+  Quote,
+  QuoteAllowance,
+  QuoteRequest,
+  QuoteTransport,
+  SvmPreparedTx,
+} from '../types.js'
 
 export const OKX_DEX_API_BASE_URL = 'https://web3.okx.com'
 export const OKX_SWAP_PATH = '/api/v6/dex/aggregator/swap'
@@ -163,6 +170,9 @@ export class OkxQuoteTransport implements QuoteTransport {
       toTokenAddress: request.tokenOut.address,
       userWalletAddress: request.taker,
     })
+    if (chainIndex !== OKX_SOLANA_CHAIN_INDEX) {
+      params.set('approveTransaction', 'true')
+    }
     const query = `?${params.toString()}`
     const timestamp = new Date().toISOString()
     const url = `${this.baseUrl}${OKX_SWAP_PATH}${query}`
@@ -208,9 +218,86 @@ export class OkxQuoteTransport implements QuoteTransport {
       expectedAmountOut: BigInt(amountOut),
       originChainId: request.tokenIn.chainId,
       originVm: chainIndex === OKX_SOLANA_CHAIN_INDEX ? 'svm' : 'evm',
+      allowance:
+        chainIndex === OKX_SOLANA_CHAIN_INDEX ? null : allowanceFromOkxSwap(swap),
       prepared,
     }
   }
+}
+
+const APPROVE_SELECTOR = '095ea7b3'
+
+/**
+ * @description Allowance the OKX swap will pull.
+ * `approveContract` is the token-approve spender. `tx.to` is not.
+ * The amount covers both `fromTokenAmount` and the approve calldata amount.
+ */
+export function allowanceFromOkxSwap(swap: Record<string, unknown>): QuoteAllowance | null {
+  const signature = okxApproveSignature(swap)
+  if (!signature) return null
+  const amount = coveringRawAmount(fromTokenAmount(swap), signature.approveAmount)
+  if (amount == null) return null
+  return { spender: signature.spender, amount }
+}
+
+function okxApproveSignature(
+  swap: Record<string, unknown>,
+): { spender: string; approveAmount: bigint | null } | null {
+  const tx = isRecord(swap.tx) ? swap.tx : null
+  if (!tx || !Array.isArray(tx.signatureData)) return null
+  for (const entry of tx.signatureData) {
+    const signature = approveSignatureFromEntry(entry)
+    if (signature) return signature
+  }
+  return null
+}
+
+function approveSignatureFromEntry(
+  entry: unknown,
+): { spender: string; approveAmount: bigint | null } | null {
+  if (typeof entry === 'string') {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(entry) as unknown
+    } catch {
+      return null
+    }
+    return approveSignatureFromEntry(parsed)
+  }
+  if (!isRecord(entry)) return null
+  const spender = stringField(entry, 'approveContract')
+  if (!spender || !isEvmAddress(spender)) return null
+  const approveAmount = amountFromApproveCalldata(entry.approveTxCalldata)
+  return { spender, approveAmount }
+}
+
+function fromTokenAmount(swap: Record<string, unknown>): bigint | null {
+  const router = isRecord(swap.routerResult) ? swap.routerResult : null
+  if (!router) return null
+  return positiveRawAmount(router.fromTokenAmount)
+}
+
+function amountFromApproveCalldata(calldata: unknown): bigint | null {
+  if (typeof calldata !== 'string' || !calldata.startsWith('0x')) return null
+  const hex = calldata.slice(2)
+  if (!hex.toLowerCase().startsWith(APPROVE_SELECTOR) || hex.length < 8 + 64 + 64) return null
+  return positiveRawAmount(`0x${hex.slice(8 + 64, 8 + 128)}`)
+}
+
+function coveringRawAmount(pullAmount: bigint | null, approveAmount: bigint | null): bigint | null {
+  if (pullAmount != null && approveAmount != null) {
+    return pullAmount > approveAmount ? pullAmount : approveAmount
+  }
+  return pullAmount ?? approveAmount
+}
+
+function positiveRawAmount(value: unknown): bigint | null {
+  if (typeof value !== 'string') return null
+  const decimal = /^\d+$/.test(value)
+  const hex = /^0x[0-9a-fA-F]+$/.test(value)
+  if (!decimal && !hex) return null
+  const amount = BigInt(value)
+  return amount > 0n ? amount : null
 }
 
 function evmPrepared(request: QuoteRequest, swap: Record<string, unknown>): EvmPreparedTx {

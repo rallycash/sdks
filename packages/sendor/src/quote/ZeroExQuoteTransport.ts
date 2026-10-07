@@ -5,6 +5,7 @@ import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
 import type {
   EvmPreparedTx,
   Quote,
+  QuoteAllowance,
   QuoteRequest,
   QuoteTransport,
   SvmCompilePending,
@@ -39,6 +40,11 @@ type ZeroExQuoteResponse = {
   buyAmount?: string
   sellAmount?: string
   liquidityAvailable?: boolean
+  issues?: {
+    allowance?: {
+      spender?: string
+    } | null
+  }
   transaction?: {
     to?: string
     data?: string
@@ -193,6 +199,7 @@ export class ZeroExQuoteTransport implements QuoteTransport {
           expectedAmountOut,
           originChainId: request.tokenIn.chainId,
           originVm: 'svm',
+          allowance: null,
           prepared,
         }
       },
@@ -265,7 +272,26 @@ export class ZeroExQuoteTransport implements QuoteTransport {
       expectedAmountOut: BigInt(buyAmount),
       originChainId: request.tokenIn.chainId,
       originVm: 'evm',
+      allowance: allowanceFromZeroExQuote(body, request.amountIn),
       prepared,
     }
   }
+}
+
+function allowanceFromZeroExQuote(
+  body: ZeroExQuoteResponse,
+  amountIn: bigint,
+): QuoteAllowance | null {
+  const spender = body.issues?.allowance?.spender
+  if (!spender || !isEvmAddress(spender)) return null
+  const sellAmount = positiveRawAmount(body.sellAmount)
+  const amount = sellAmount ?? (amountIn > 0n ? amountIn : null)
+  if (amount == null) return null
+  return { spender, amount }
+}
+
+function positiveRawAmount(value: string | undefined): bigint | null {
+  if (!value || !/^\d+$/.test(value)) return null
+  const amount = BigInt(value)
+  return amount > 0n ? amount : null
 }
