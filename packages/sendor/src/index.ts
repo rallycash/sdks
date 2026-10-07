@@ -22,6 +22,13 @@ export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
 export { JupiterQuoteTransport, JUPITER_API_BASE_URL } from './quote/JupiterQuoteTransport.js'
 export type { JupiterQuoteTransportConfig } from './quote/JupiterQuoteTransport.js'
 export {
+  OkxQuoteTransport,
+  OKX_DEX_API_BASE_URL,
+  OKX_SOLANA_CHAIN_INDEX,
+  OKX_SWAP_PATH,
+} from './quote/OkxQuoteTransport.js'
+export type { OkxQuoteTransportConfig } from './quote/OkxQuoteTransport.js'
+export {
   HYPERLIQUID_EXCHANGE_URL,
   HYPERLIQUID_PERPS_CHAIN_ID,
   HYPERLIQUID_PERPS_USDC_ADDRESS,
