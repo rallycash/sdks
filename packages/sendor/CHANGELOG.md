@@ -1,5 +1,11 @@
 # sendor
 
+## 0.6.0
+
+### Minor Changes
+
+- 1f5eb26: Time each swap stage through one callback, classify landed reverts, quote Uniswap paths, and poll Relay until the destination receipt is readable.
+
 ## 0.5.0
 
 ### Minor Changes
