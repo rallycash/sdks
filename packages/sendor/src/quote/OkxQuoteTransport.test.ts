@@ -9,6 +9,7 @@ import {
   OKX_SOLANA_CHAIN_INDEX,
   OKX_SWAP_PATH,
   OkxQuoteTransport,
+  okxAccessSign,
 } from './OkxQuoteTransport.js'
 
 const evmUsdc: TokenRef = {
@@ -98,7 +99,33 @@ const chain: ChainTransport = {
   },
 }
 
+const OKX_SIGN_VECTOR = {
+  secret: 'proxy',
+  message: '2020-12-08T09:08:57.715ZGET/api/v6/dex/aggregator/swap?amount=1',
+  signature: 'h7gm/8+Vhcw8iAVaKMy5aTQ5qPsSdTK8M4iP8lw2Ycw=',
+}
+
 describe('OkxQuoteTransport', () => {
+  it('signs a known HMAC-SHA256 vector without crypto.subtle', async () => {
+    const cryptoObj = globalThis.crypto
+    const previous = Object.getOwnPropertyDescriptor(cryptoObj, 'subtle')
+    Object.defineProperty(cryptoObj, 'subtle', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: undefined,
+    })
+    try {
+      expect(cryptoObj.subtle).toBeUndefined()
+      await expect(
+        okxAccessSign(OKX_SIGN_VECTOR.secret, OKX_SIGN_VECTOR.message),
+      ).resolves.toBe(OKX_SIGN_VECTOR.signature)
+    } finally {
+      if (previous) Object.defineProperty(cryptoObj, 'subtle', previous)
+      else Reflect.deleteProperty(cryptoObj, 'subtle')
+    }
+  })
+
   it('requires credentials before any request', () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}))
     expect(

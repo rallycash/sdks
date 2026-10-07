@@ -1,3 +1,5 @@
+import { hmac } from '@noble/hashes/hmac'
+import { sha256 } from '@noble/hashes/sha2'
 import { getBase58Encoder, getBase64Decoder } from '@solana/kit'
 import { isEvmAddress, isSolanaAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
@@ -54,16 +56,17 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-async function okxAccessSign(secret: string, message: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
+/**
+ * @description HMAC-SHA256 for the OK-ACCESS-SIGN header.
+ * Hermes exposes `crypto` without `subtle`, so this does not use Web Crypto.
+ */
+export async function okxAccessSign(secret: string, message: string): Promise<string> {
+  const signature = hmac(
+    sha256,
     new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
+    new TextEncoder().encode(message),
   )
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
-  return bytesToBase64(new Uint8Array(signature))
+  return bytesToBase64(signature)
 }
 
 function firstSwap(body: unknown): Record<string, unknown> | null {

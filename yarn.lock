@@ -658,6 +658,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@rallycash/sendor@workspace:packages/sendor"
   dependencies:
+    "@noble/hashes": "npm:1.8.0"
     "@rallycash/rpc": "workspace:*"
     "@solana/kit": "npm:^8.4.0"
     viem: "npm:^2.38.0"
