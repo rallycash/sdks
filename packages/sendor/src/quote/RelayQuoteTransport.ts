@@ -1,11 +1,14 @@
 import { inferVm, isEvmAddress } from '../address.js'
+import { landedSwapError } from '../classifySwapFailure.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import type {
+  ChainTransport,
   CrossChainQuote,
   Eip712TypedData,
   EvmPreparedSignature,
   EvmSwapResult,
+  FailedResult,
   PreparedTx,
   Quote,
   QuoteRequest,
@@ -13,13 +16,14 @@ import type {
   SameChainQuote,
   SvmSwapResult,
   SwapResult,
+  TxReceipt,
 } from '../types.js'
 import { extractRelayOriginPlan, extractRelayRequestId } from './extractRelayOriginTx.js'
 import { HYPERLIQUID_PERPS_CHAIN_ID, isHyperliquidPerpsCurrency } from './hyperliquidPerps.js'
 import {
   isRelayTerminalFailure,
-  isRelayTerminalSuccess,
   parseRelayIntentStatus,
+  type RelayIntentStatus,
 } from './parseRelayIntentStatus.js'
 
 export const RELAY_API_BASE_URL = 'https://api.relay.link'
@@ -44,6 +48,8 @@ export type RelayQuoteTransportConfig = {
   pollIntervalMs?: number
   pollMaxAttempts?: number
   sleep?: (ms: number) => Promise<void>
+  /** Destination-chain clients. Once Relay reports a fill hash, the receipt is read here. */
+  chains?: readonly ChainTransport[]
 }
 
 type RelayQuoteResponse = {
@@ -81,6 +87,7 @@ export class RelayQuoteTransport implements QuoteTransport {
   private readonly pollIntervalMs: number
   private readonly pollMaxAttempts: number
   private readonly sleep: (ms: number) => Promise<void>
+  private readonly chains: readonly ChainTransport[]
 
   constructor(config: RelayQuoteTransportConfig = {}) {
     this.apiKey = config.apiKey
@@ -93,6 +100,7 @@ export class RelayQuoteTransport implements QuoteTransport {
     this.pollIntervalMs = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
     this.pollMaxAttempts = config.pollMaxAttempts ?? DEFAULT_POLL_MAX_ATTEMPTS
     this.sleep = config.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+    this.chains = config.chains ?? []
   }
 
   supports(request: QuoteRequest): boolean {
@@ -217,6 +225,7 @@ export class RelayQuoteTransport implements QuoteTransport {
     }
 
     let lastStatus: string | undefined
+    let seenDestinationHash: string | undefined
     for (let attempt = 0; attempt < this.pollMaxAttempts; attempt++) {
       const statusUrl = new URL('/intents/status/v3', this.baseUrl)
       statusUrl.searchParams.set('requestId', requestId)
@@ -232,105 +241,37 @@ export class RelayQuoteTransport implements QuoteTransport {
         )
       }
       const destinationHash = status.txHashes?.[0]
-      const terminalSuccess = isRelayTerminalSuccess(status.status)
-      if (quote.destinationChainId === HYPERLIQUID_PERPS_CHAIN_ID) {
-        if (!terminalSuccess) {
-          await this.sleep(this.pollIntervalMs)
-          continue
-        }
-        const filledHash = destinationHash ?? requestId
-        const filled: EvmSwapResult = {
-          chainType: 'evm',
-          status: 'success',
-          quote,
-          amountIn: quote.amountIn,
-          amountOut: quote.expectedAmountOut,
-          chainId: quote.destinationChainId,
-          transactionId: filledHash,
-          hash: filledHash,
-          blockNumber: status.blockNumber ?? 0n,
-          gasUsed: status.gasUsed ?? 0n,
-          txReceipt: {
-            chainType: 'evm',
-            hash: filledHash,
-            chainId: quote.destinationChainId,
-            status: 'success',
-            blockNumber: status.blockNumber ?? 0n,
-            gasUsed: status.gasUsed ?? 0n,
-            logs: [],
-          },
-        }
-        return filled
+      if (!destinationHash) {
+        await this.sleep(this.pollIntervalMs)
+        continue
       }
-      if (destinationHash && quote.destinationVm === 'svm') {
-        if (status.slot !== undefined || terminalSuccess) {
-          const slot = status.slot ?? null
-          const filled: SvmSwapResult = {
-            chainType: 'svm',
-            status: 'success',
-            quote,
-            amountIn: quote.amountIn,
-            // Relay status has no destination token balances to parse.
-            amountOut: quote.expectedAmountOut,
-            chainId: quote.destinationChainId,
-            transactionId: destinationHash,
-            signature: destinationHash,
-            slot,
-            confirmationStatus: 'confirmed',
-            txReceipt: {
-              chainType: 'svm',
-              signature: destinationHash,
-              chainId: quote.destinationChainId,
-              slot,
-              confirmationStatus: 'confirmed',
-              transaction: null,
-            },
-          }
-          return filled
-        }
-      } else if (destinationHash) {
-        if (status.blockNumber === undefined || status.gasUsed === undefined) {
-          throw new SendorTransportError(
-            this.id,
-            `Relay intent ${requestId} is missing destination block or gas`,
-          )
-        }
-        const filled: EvmSwapResult = {
-          chainType: 'evm',
-          status: 'success',
-          quote,
-          amountIn: quote.amountIn,
-          // Relay status has no destination transfer logs to parse.
-          amountOut: quote.expectedAmountOut,
-          chainId: quote.destinationChainId,
-          transactionId: destinationHash,
-          hash: destinationHash,
-          blockNumber: status.blockNumber,
-          gasUsed: status.gasUsed,
-          txReceipt: {
-            chainType: 'evm',
-            hash: destinationHash,
-            chainId: quote.destinationChainId,
-            status: 'success',
-            blockNumber: status.blockNumber,
-            gasUsed: status.gasUsed,
-            logs: [],
-          },
-        }
-        return filled
+      seenDestinationHash = destinationHash
+      const chain = this.destinationChain(quote)
+      if (chain) {
+        const receipt = await chain.waitForTransaction(destinationHash)
+        return fillFromDestinationReceipt(quote, destinationHash, receipt)
       }
-      if (terminalSuccess) {
-        throw new SendorTransportError(
-          this.id,
-          `Relay intent ${requestId} is missing a destination slot`,
-        )
-      }
+      const relayFilled = fillFromRelayStatus(quote, destinationHash, status)
+      if (relayFilled) return relayFilled
       await this.sleep(this.pollIntervalMs)
     }
 
+    const last = lastStatus ?? 'unknown'
+    if (seenDestinationHash) {
+      throw new SendorTransportError(
+        this.id,
+        `Timed out waiting for Relay destination tx (requestId=${requestId}, destinationHash=${seenDestinationHash}, lastStatus=${last}). The destination hash was seen but the receipt was not available`,
+      )
+    }
     throw new SendorTransportError(
       this.id,
-      `Timed out waiting for Relay destination tx (requestId=${requestId}, lastStatus=${lastStatus ?? 'unknown'})`,
+      `Timed out waiting for Relay destination tx (requestId=${requestId}, lastStatus=${last}). The fill was not observed before the poll cap`,
+    )
+  }
+
+  private destinationChain(quote: CrossChainQuote): ChainTransport | undefined {
+    return this.chains.find(
+      (chain) => chain.vm === quote.destinationVm && chain.chainId === quote.destinationChainId,
     )
   }
 
@@ -382,6 +323,128 @@ export class RelayQuoteTransport implements QuoteTransport {
       body: { ...step.post.body, signature },
     })
   }
+}
+
+async function fillFromDestinationReceipt(
+  quote: CrossChainQuote,
+  destinationHash: string,
+  receipt: TxReceipt,
+): Promise<SwapResult> {
+  if (
+    (quote.destinationVm === 'evm' && receipt.chainType !== 'evm') ||
+    (quote.destinationVm === 'svm' && receipt.chainType !== 'svm')
+  ) {
+    throw new SendorTransportError(
+      'relay',
+      `destination receipt for ${destinationHash} does not match ${quote.destinationVm}`,
+    )
+  }
+  const landed = await landedSwapError(receipt)
+  if (landed) {
+    const failed: FailedResult = {
+      status: 'failed',
+      quote,
+      chainId: quote.destinationChainId,
+      transactionId: destinationHash,
+      error: landed,
+      txReceipt: receipt,
+    }
+    return failed
+  }
+  return successFromDestinationReceipt(quote, receipt)
+}
+
+function successFromDestinationReceipt(quote: CrossChainQuote, receipt: TxReceipt): SwapResult {
+  const filledAt = Date.now()
+  if (receipt.chainType === 'svm') {
+    const filled: SvmSwapResult = {
+      chainType: 'svm',
+      status: 'success',
+      quote,
+      amountIn: quote.amountIn,
+      amountOut: quote.expectedAmountOut,
+      chainId: quote.destinationChainId,
+      transactionId: receipt.signature,
+      signature: receipt.signature,
+      slot: receipt.slot,
+      confirmationStatus: receipt.confirmationStatus,
+      filledAt,
+      txReceipt: receipt,
+    }
+    return filled
+  }
+  const filled: EvmSwapResult = {
+    chainType: 'evm',
+    status: 'success',
+    quote,
+    amountIn: quote.amountIn,
+    amountOut: quote.expectedAmountOut,
+    chainId: quote.destinationChainId,
+    transactionId: receipt.hash,
+    hash: receipt.hash,
+    blockNumber: receipt.blockNumber,
+    gasUsed: receipt.gasUsed,
+    filledAt,
+    txReceipt: receipt,
+  }
+  return filled
+}
+
+function fillFromRelayStatus(
+  quote: CrossChainQuote,
+  destinationHash: string,
+  status: RelayIntentStatus,
+): SwapResult | null {
+  const filledAt = Date.now()
+  if (quote.destinationVm === 'svm') {
+    if (status.slot === undefined) return null
+    const filled: SvmSwapResult = {
+      chainType: 'svm',
+      status: 'success',
+      quote,
+      amountIn: quote.amountIn,
+      amountOut: quote.expectedAmountOut,
+      chainId: quote.destinationChainId,
+      transactionId: destinationHash,
+      signature: destinationHash,
+      slot: status.slot,
+      confirmationStatus: 'confirmed',
+      filledAt,
+      txReceipt: {
+        chainType: 'svm',
+        signature: destinationHash,
+        chainId: quote.destinationChainId,
+        slot: status.slot,
+        confirmationStatus: 'confirmed',
+        transaction: null,
+      },
+    }
+    return filled
+  }
+  if (status.blockNumber === undefined || status.gasUsed === undefined) return null
+  const filled: EvmSwapResult = {
+    chainType: 'evm',
+    status: 'success',
+    quote,
+    amountIn: quote.amountIn,
+    amountOut: quote.expectedAmountOut,
+    chainId: quote.destinationChainId,
+    transactionId: destinationHash,
+    hash: destinationHash,
+    blockNumber: status.blockNumber,
+    gasUsed: status.gasUsed,
+    filledAt,
+    txReceipt: {
+      chainType: 'evm',
+      hash: destinationHash,
+      chainId: quote.destinationChainId,
+      status: 'success',
+      blockNumber: status.blockNumber,
+      gasUsed: status.gasUsed,
+      logs: [],
+    },
+  }
+  return filled
 }
 
 function isRelayOriginCurrency(token: { chainId: number; address: string }): boolean {

@@ -22,34 +22,9 @@ export function mergeHooks(
   override?: SwapHooks,
 ): SwapHooks {
   const hooks: SwapHooks = {}
-
-  const onQuote = compose(base?.onQuote, override?.onQuote)
-  if (onQuote) {
-    hooks.onQuote = onQuote
+  const onSwapEvent = compose(base?.onSwapEvent, override?.onSwapEvent)
+  if (onSwapEvent) {
+    hooks.onSwapEvent = onSwapEvent
   }
-
-  const onSubmitted = compose(base?.onSubmitted, override?.onSubmitted)
-  if (onSubmitted) {
-    hooks.onSubmitted = onSubmitted
-  }
-
-  const onOriginConfirmed = compose(
-    base?.onOriginConfirmed,
-    override?.onOriginConfirmed,
-  )
-  if (onOriginConfirmed) {
-    hooks.onOriginConfirmed = onOriginConfirmed
-  }
-
-  const onFilled = compose(base?.onFilled, override?.onFilled)
-  if (onFilled) {
-    hooks.onFilled = onFilled
-  }
-
-  const onFailed = compose(base?.onFailed, override?.onFailed)
-  if (onFailed) {
-    hooks.onFailed = onFailed
-  }
-
   return hooks
 }

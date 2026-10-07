@@ -21,6 +21,7 @@ import type { SvmRpcLike } from './svm/svmRpc.js'
 import type {
   ChainTransport,
   Eip712TypedData,
+  EvmSwapResult,
   EvmTxReceipt,
   ExecutedSwap,
   FailedResult,
@@ -33,8 +34,12 @@ import type {
   SignedTx,
   SuccessResult,
   SvmCompilePending,
+  SvmSwapResult,
+  SwapEvent,
   SwapHooks,
   SwapResult,
+  SwapStage,
+  SwapTimings,
   TxReceipt,
   WaitForTransactionOptions,
   WalletTransport,
@@ -75,20 +80,45 @@ export class Sendor {
     this.hooks = config.hooks ?? {}
   }
 
+  private readTokenInBalance(vm: string, chainId: number) {
+    const chain = this.chains.get(chainKey(vm, chainId))
+    if (!chain?.readTokenBalance) return undefined
+    const read = chain.readTokenBalance.bind(chain)
+    return (input: {
+      tokenAddress: string
+      walletAddress: string
+      blockNumber: bigint
+    }) => read(input)
+  }
+
   async quote(request: QuoteRequest): Promise<Quote> {
     if (request.amountIn <= 0n) {
       throw new SendorConfigError('quote amountIn must be greater than 0')
     }
 
+    const requestedAt = Date.now()
+    await emitSwapEvent(this.hooks, {
+      stage: 'requested',
+      status: 'ok',
+      at: requestedAt,
+    })
+
     const eligible = this.quoters.filter((quoter) => quoter.supports(request))
     if (eligible.length === 0) {
-      throw new SendorNoQuoterError(request)
+      const error = new SendorNoQuoterError(request)
+      await emitSwapEvent(this.hooks, {
+        stage: 'quoted',
+        status: 'failed',
+        at: Date.now(),
+        error,
+      })
+      throw error
     }
 
     const settled = await Promise.allSettled(
       eligible.map((quoter) => this.quoteOne(quoter, request)),
     )
-    const quotes: Quote[] = []
+    const quotes: TimedQuote[] = []
     const errors: unknown[] = []
     for (const result of settled) {
       if (result.status === 'fulfilled') {
@@ -99,18 +129,42 @@ export class Sendor {
     }
 
     if (quotes.length === 0) {
-      if (errors.length > 0 && errors.every((error) => error instanceof SendorNoChainError)) {
-        throw errors[0]
-      }
-      throw new SendorQuoteError(errors)
+      const error =
+        errors.length > 0 && errors.every((cause) => cause instanceof SendorNoChainError)
+          ? errors[0]
+          : new SendorQuoteError(errors)
+      await emitSwapEvent(this.hooks, {
+        stage: 'quoted',
+        status: 'failed',
+        at: Date.now(),
+        error,
+      })
+      throw error
     }
 
-    const best = quotes.reduce((best, candidate) =>
-      candidate.expectedAmountOut > best.expectedAmountOut ? candidate : best,
+    const best = quotes.reduce((winner, candidate) =>
+      candidate.quote.expectedAmountOut > winner.quote.expectedAmountOut ? candidate : winner,
     )
-    const quote = bindSlippageBound(best, request.slippageBps)
-
-    await this.hooks.onQuote?.({ quote })
+    const quote: Quote = {
+      ...bindSlippageBound(best.quote, request.slippageBps),
+      timings: {
+        requestedAt,
+        quotePreparedAt: best.quotedAt,
+        transactionPreparedAt: best.preparedAt,
+      },
+    }
+    await emitSwapEvent(this.hooks, {
+      stage: 'quoted',
+      status: 'ok',
+      at: best.quotedAt,
+      quote,
+    })
+    await emitSwapEvent(this.hooks, {
+      stage: 'prepared',
+      status: 'ok',
+      at: best.preparedAt,
+      quote,
+    })
     return quote
   }
 
@@ -122,6 +176,8 @@ export class Sendor {
     let chain: ChainTransport | undefined
     let signed: SignedTx | undefined
     let signTypedData: ((typedData: Eip712TypedData) => Promise<string>) | undefined
+    let signedAt: number | undefined
+    let signedEmitted = false
     try {
       const selected = input.wallet ?? this.defaultWallet
       if (!selected) {
@@ -147,7 +203,15 @@ export class Sendor {
         if (!wallet.signTypedData) {
           throw new SendorConfigError('signature origin requires wallet.signTypedData')
         }
-        signTypedData = wallet.signTypedData
+        const sign = wallet.signTypedData.bind(wallet)
+        signTypedData = async (typedData) => {
+          const signature = await sign(typedData)
+          const at = Date.now()
+          signedAt = at
+          signedEmitted = true
+          await emitSwapEvent(hooks, { stage: 'signed', status: 'ok', at, quote })
+          return signature
+        }
       } else {
         const registered = this.chains.get(chainKey(quote.originVm, quote.originChainId))
         if (!registered) {
@@ -161,9 +225,23 @@ export class Sendor {
             `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
           )
         }
+        const at = Date.now()
+        signedAt = at
+        signedEmitted = true
+        await emitSwapEvent(hooks, { stage: 'signed', status: 'ok', at, quote })
       }
     } catch (error) {
-      throw preparationFailure(error)
+      const wrapped = preparationFailure(error)
+      if (!signedEmitted) {
+        await emitSwapEvent(hooks, {
+          stage: 'signed',
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          error: wrapped,
+        })
+      }
+      throw wrapped
     }
 
     let hash: string
@@ -182,12 +260,34 @@ export class Sendor {
         hash = sent.hash
       }
     } catch (error) {
-      if (isChainValidationError(error)) throw preparationFailure(error)
-      return failedSend({ quote, hooks, error })
+      const stage: SwapStage = signedAt === undefined ? 'signed' : 'submitted'
+      if (isChainValidationError(error)) {
+        const wrapped = preparationFailure(error)
+        await emitSwapEvent(hooks, {
+          stage,
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          error: wrapped,
+        })
+        throw wrapped
+      }
+      return failedSend({ quote, hooks, error, stage, signedAt })
     }
 
-    const sentAt = Date.now()
-    await hooks.onSubmitted?.({ quote, hash })
+    const submittedAt = Date.now()
+    const timings: SwapTimings = {
+      ...quote.timings,
+      ...(signedAt !== undefined ? { signedAt } : {}),
+      submittedAt,
+    }
+    await emitSwapEvent(hooks, {
+      stage: 'submitted',
+      status: 'ok',
+      at: submittedAt,
+      quote,
+      hash,
+    })
 
     let confirmation: Promise<SwapConfirmation> | undefined
     let result: Promise<SwapResult> | undefined
@@ -224,18 +324,23 @@ export class Sendor {
     return {
       hash,
       quote,
-      sentAt,
+      sentAt: submittedAt,
+      timings,
       waitForConfirmation: (options) => begin(options).confirmation,
       waitForSwapResult: () => begin().result,
     }
   }
 
-  private async quoteOne(quoter: QuoteTransport, request: QuoteRequest): Promise<Quote> {
+  private async quoteOne(quoter: QuoteTransport, request: QuoteRequest): Promise<TimedQuote> {
     const svmChainId = quoter.svmCompileChainId?.(request)
     if (svmChainId !== undefined) this.svmRpcFor(svmChainId)
     const result = await quoter.quote(request)
-    if (!isSvmCompilePending(result)) return result
-    return result.compile(this.svmRpcFor(result.originChainId))
+    const quotedAt = Date.now()
+    if (!isSvmCompilePending(result)) {
+      return { quote: result, quotedAt, preparedAt: quotedAt }
+    }
+    const quote = await result.compile(this.svmRpcFor(result.originChainId))
+    return { quote, quotedAt, preparedAt: Date.now() }
   }
 
   private svmRpcFor(chainId: number): SvmRpcLike {
@@ -262,10 +367,24 @@ export class Sendor {
     try {
       const txReceipt = await chain.waitForTransaction(hash, options)
       const confirmedAt = Date.now()
-      await hooks.onOriginConfirmed?.({ quote, hash, receipt: txReceipt })
+      await emitSwapEvent(hooks, {
+        stage: 'confirmed',
+        status: 'ok',
+        at: confirmedAt,
+        quote,
+        hash,
+      })
       return { txReceipt, confirmedAt }
     } catch (error) {
       const classified = classifySwapFailure(error, hash, quote.originVm)
+      await emitSwapEvent(hooks, {
+        stage: 'confirmed',
+        status: 'failed',
+        at: Date.now(),
+        quote,
+        hash,
+        error: classified,
+      })
       if (TransactionTimeout.matchesError(classified)) throw classified
       throw error
     }
@@ -290,7 +409,13 @@ export class Sendor {
       logs: [],
     }
     const confirmedAt = Date.now()
-    await hooks.onOriginConfirmed?.({ quote, hash, receipt: txReceipt })
+    await emitSwapEvent(hooks, {
+      stage: 'confirmed',
+      status: 'ok',
+      at: confirmedAt,
+      quote,
+      hash,
+    })
     return { txReceipt, confirmedAt }
   }
 
@@ -311,10 +436,23 @@ export class Sendor {
     try {
       observed = await confirmation
       const receipt = observed.txReceipt
-      const landed = landedSwapError(receipt)
+      const readTokenInBalance = this.readTokenInBalance(quote.originVm, quote.originChainId)
+      const landed = await landedSwapError(receipt, {
+        amountIn: quote.amountIn,
+        tokenInAddress: quote.tokenIn.address,
+        taker,
+        ...(readTokenInBalance ? { readTokenInBalance } : {}),
+      })
       if (landed) {
         const failed = toFailedResult(quote, transactionIdOf(receipt), landed, receipt)
-        await hooks.onFailed?.({ quote, error: failed.error })
+        await emitSwapEvent(hooks, {
+          stage: 'filled',
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          hash,
+          error: failed.error,
+        })
         return failed
       }
       const filled =
@@ -324,7 +462,14 @@ export class Sendor {
       if (filled.status === 'failed') {
         const error = classifySwapFailure(filled.error, filled.transactionId, quote.originVm)
         const failed = error === filled.error ? filled : { ...filled, error }
-        await hooks.onFailed?.({ quote, error: failed.error })
+        await emitSwapEvent(hooks, {
+          stage: 'filled',
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          hash,
+          error: failed.error,
+        })
         return failed
       }
       const shortfall = slippageFromOutput(quote, filled.amountOut, filled.txReceipt)
@@ -335,29 +480,60 @@ export class Sendor {
           shortfall,
           filled.txReceipt,
         )
-        await hooks.onFailed?.({ quote, error: failed.error })
+        await emitSwapEvent(hooks, {
+          stage: 'filled',
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          hash,
+          error: failed.error,
+        })
         return failed
       }
-      await hooks.onFilled?.(filled)
-      return filled
+      const filledAt = Date.now()
+      const stamped = stampFilledAt(filled, filledAt)
+      await emitSwapEvent(hooks, {
+        stage: 'filled',
+        status: 'ok',
+        at: filledAt,
+        quote,
+        hash,
+      })
+      return stamped
     } catch (error) {
       const classified = classifySwapFailure(error, hash, quote.originVm)
-      if (TransactionTimeout.matchesError(classified)) {
-        await hooks.onFailed?.({ quote, error: classified })
-        throw classified
+      if (TransactionTimeout.matchesError(classified)) throw classified
+      if (observed) {
+        const failed = toFailedResult(quote, hash, classified, observed.txReceipt)
+        await emitSwapEvent(hooks, {
+          stage: 'filled',
+          status: 'failed',
+          at: Date.now(),
+          quote,
+          hash,
+          error: failed.error,
+        })
+        return failed
       }
-      const failed = toFailedResult(quote, hash, classified, observed?.txReceipt)
-      await hooks.onFailed?.({ quote, error: failed.error })
-      return failed
+      return toFailedResult(quote, hash, classified)
     }
   }
+}
+
+type PendingSuccess = Omit<EvmSwapResult, 'filledAt'> | Omit<SvmSwapResult, 'filledAt'>
+
+function stampFilledAt<T extends PendingSuccess | SuccessResult>(
+  result: T,
+  filledAt: number,
+): T & { filledAt: number } {
+  return { ...result, filledAt }
 }
 
 function successFromReceipt(
   quote: Quote,
   receipt: TxReceipt,
   taker: string,
-): SuccessResult {
+): PendingSuccess {
   if (receipt.chainType === 'evm') {
     return {
       chainType: 'evm',
@@ -403,21 +579,38 @@ function failedSend({
   quote,
   hooks,
   error,
+  stage,
+  signedAt,
 }: {
   quote: Quote
   hooks: SwapHooks
   error: unknown
+  stage: SwapStage
+  signedAt: number | undefined
 }): ExecutedSwap {
   const failed = toFailedResult(quote, null, error)
+  const at = Date.now()
+  const timings: SwapTimings = {
+    ...quote.timings,
+    ...(signedAt !== undefined ? { signedAt } : {}),
+    ...(stage === 'submitted' ? { submittedAt: at } : {}),
+  }
   const settled = (async () => {
-    await hooks.onFailed?.({ quote, error: failed.error })
+    await emitSwapEvent(hooks, {
+      stage,
+      status: 'failed',
+      at,
+      quote,
+      error: failed.error,
+    })
     return failed
   })()
   void settled.catch(() => undefined)
   return {
     hash: '',
     quote,
-    sentAt: Date.now(),
+    sentAt: at,
+    timings,
     waitForConfirmation: async () => {
       await settled
       throw failed.error
@@ -476,6 +669,16 @@ function isSvmCompilePending(
   value: Quote | SvmCompilePending,
 ): value is SvmCompilePending {
   return value.kind === 'svm-compile-pending'
+}
+
+type TimedQuote = {
+  quote: Quote
+  quotedAt: number
+  preparedAt: number
+}
+
+async function emitSwapEvent(hooks: SwapHooks, event: SwapEvent): Promise<void> {
+  await hooks.onSwapEvent?.(event)
 }
 
 function hasSvmRpc(

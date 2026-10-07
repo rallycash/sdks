@@ -134,6 +134,64 @@ export class TransactionDropped extends SendorError {
   }
 }
 
+export class OutOfGas extends SendorError {
+  static override readonly errorName: string = 'OutOfGas'
+  readonly txHash: string
+  readonly gasUsed: bigint
+  readonly gasLimit: bigint
+
+  constructor({
+    txHash,
+    gasUsed,
+    gasLimit,
+  }: {
+    txHash: string
+    gasUsed: bigint
+    gasLimit: bigint
+  }) {
+    super(`transaction ${txHash} reverted: out of gas (used ${gasUsed} of ${gasLimit})`)
+    this.txHash = txHash
+    this.gasUsed = gasUsed
+    this.gasLimit = gasLimit
+  }
+}
+
+export class InsufficientBalance extends SendorError {
+  static override readonly errorName: string = 'InsufficientBalance'
+  readonly txHash: string
+  readonly reason: string | null
+  readonly balance: bigint | null
+  readonly amountIn: bigint | null
+
+  constructor({
+    txHash,
+    reason,
+    balance,
+    amountIn,
+    cause,
+  }: {
+    txHash: string
+    reason?: string | null
+    balance?: bigint | null
+    amountIn?: bigint | null
+    cause?: unknown
+  }) {
+    const detail = reason?.trim() ? reason.trim() : null
+    const had = balance ?? null
+    const needed = amountIn ?? null
+    const base = detail
+      ? `transaction ${txHash} reverted: ${detail}`
+      : had != null && needed != null
+        ? `transaction ${txHash} reverted: balance ${had} is below amount in ${needed}`
+        : `transaction ${txHash} reverted: insufficient balance`
+    super(composeErrorMessage(base, underlyingMessage(cause)), causeOptions(cause))
+    this.txHash = txHash
+    this.reason = detail
+    this.balance = had
+    this.amountIn = needed
+  }
+}
+
 export class TransactionTimeout extends SendorError {
   static override readonly errorName: string = 'TransactionTimeout'
   readonly txHash: string

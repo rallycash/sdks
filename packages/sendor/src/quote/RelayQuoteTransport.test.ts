@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { isEvmAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
-import { isEvmPreparedSignature, type CrossChainQuote, type QuoteRequest, type TokenRef } from '../types.js'
+import {
+  isEvmPreparedSignature,
+  type ChainTransport,
+  type CrossChainQuote,
+  type QuoteRequest,
+  type TokenRef,
+  type TxReceipt,
+} from '../types.js'
 import { extractRelayOriginDeposit } from './extractRelayOriginTx.js'
 import {
   HYPERLIQUID_PERPS_CHAIN_ID,
@@ -32,6 +39,25 @@ const perpsUsdc: TokenRef = {
   chainId: HYPERLIQUID_PERPS_CHAIN_ID,
   address: HYPERLIQUID_PERPS_USDC_ADDRESS,
   decimals: 8,
+}
+
+const mainnetUsdc: TokenRef = {
+  chainId: 1,
+  address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  decimals: 6,
+}
+
+function chainTransport(
+  chainId: number,
+  vm: ChainTransport['vm'],
+  waitForTransaction: ChainTransport['waitForTransaction'],
+): ChainTransport {
+  return {
+    chainId,
+    vm,
+    sendTransaction: async () => ({ hash: '0xunused' }),
+    waitForTransaction,
+  }
 }
 
 const signedHex = `0x${'ab'.repeat(32)}${'11'.repeat(32)}1b`
@@ -294,13 +320,25 @@ describe('RelayQuoteTransport', () => {
     )
   })
 
-  it('resolves a successful Solana fill when Relay omits the slot', async () => {
+  it('resolves a Solana fill from the destination receipt when Relay omits the slot', async () => {
     const signature = 'DestSig1111111111111111111111111111111111111111111111111111111111'
+    let statusCalls = 0
+    const receipt: TxReceipt = {
+      chainType: 'svm',
+      signature,
+      chainId: solUsdc.chainId,
+      slot: 88,
+      confirmationStatus: 'confirmed',
+      transaction: null,
+    }
+    const waitForTransaction = vi.fn(async () => receipt)
     const transport = new RelayQuoteTransport({
+      chains: [chainTransport(solUsdc.chainId, 'svm', waitForTransaction)],
       fetch: async (_url, init) => {
         if (init?.method === 'POST') {
           return jsonResponse(relayQuoteBody)
         }
+        statusCalls += 1
         return jsonResponse({
           status: 'success',
           inTxHashes: ['0xorigin'],
@@ -314,15 +352,18 @@ describe('RelayQuoteTransport', () => {
     })
     const quote = (await transport.quote(request())) as CrossChainQuote
     const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(statusCalls).toBe(1)
+    expect(waitForTransaction).toHaveBeenCalledTimes(1)
+    expect(waitForTransaction).toHaveBeenCalledWith(signature)
     expect(result.status).toBe('success')
     if (result.status !== 'success' || result.chainType !== 'svm') {
       throw new Error('expected an SVM success')
     }
     expect(result.signature).toBe(signature)
-    expect(result.slot).toBeNull()
+    expect(result.slot).toBe(88)
   })
 
-  it('keeps polling when a destination hash arrives before the slot', async () => {
+  it('keeps polling Relay until a Solana slot arrives when no chain client is registered', async () => {
     let statusCalls = 0
     const signature = 'DestSig2222222222222222222222222222222222222222222222222222222222'
     const transport = new RelayQuoteTransport({
@@ -334,7 +375,7 @@ describe('RelayQuoteTransport', () => {
         if (statusCalls === 1) {
           return jsonResponse({ status: 'pending', txHashes: [signature] })
         }
-        return jsonResponse({ status: 'success', txHashes: [signature] })
+        return jsonResponse({ status: 'success', txHashes: [signature], slot: 11 })
       },
       sleep: async () => undefined,
       pollMaxAttempts: 5,
@@ -347,7 +388,7 @@ describe('RelayQuoteTransport', () => {
       throw new Error('expected an SVM success')
     }
     expect(result.signature).toBe(signature)
-    expect(result.slot).toBeNull()
+    expect(result.slot).toBe(11)
   })
 
   it('includes protocolVersion v2 and executes a sendAsset signature when requested', async () => {
@@ -448,7 +489,12 @@ describe('RelayQuoteTransport', () => {
           quoteBody = JSON.parse(init.body ?? '{}') as Record<string, unknown>
           return jsonResponse(relayQuoteBody)
         }
-        return jsonResponse({ status: 'success' })
+        return jsonResponse({
+          status: 'success',
+          txHashes: ['0xdest'],
+          blockNumber: '10',
+          gasUsed: '21000',
+        })
       },
       sleep: async () => undefined,
     })
@@ -473,21 +519,189 @@ describe('RelayQuoteTransport', () => {
       throw new Error('expected an EVM success')
     }
     expect(result.chainId).toBe(HYPERLIQUID_PERPS_CHAIN_ID)
+    expect(result.blockNumber).toBe(10n)
+    expect(result.gasUsed).toBe(21000n)
   })
 
-  it('throws missing destination slot only after success with no destination tx', async () => {
+  it('polls again when Relay success has no destination hash yet', async () => {
+    let statusCalls = 0
     const transport = new RelayQuoteTransport({
       fetch: async (_url, init) => {
         if (init?.method === 'POST') {
           return jsonResponse(relayQuoteBody)
         }
-        return jsonResponse({ status: 'success', inTxHashes: ['0xorigin'] })
+        statusCalls += 1
+        if (statusCalls === 1) {
+          return jsonResponse({ status: 'success', inTxHashes: ['0xorigin'] })
+        }
+        return jsonResponse({
+          status: 'success',
+          txHashes: ['0xdest'],
+          blockNumber: '4',
+          gasUsed: '100',
+        })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 4,
+    })
+    const quote = (await transport.quote(
+      request({ tokenOut: mainnetUsdc }),
+    )) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(statusCalls).toBe(2)
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.hash).toBe('0xdest')
+  })
+
+  it('resolves an EVM fill from the destination receipt and stops polling Relay', async () => {
+    let statusCalls = 0
+    const receipt: TxReceipt = {
+      chainType: 'evm',
+      hash: '0xdest',
+      chainId: mainnetUsdc.chainId,
+      status: 'success',
+      blockNumber: 99n,
+      gasUsed: 21000n,
+      logs: [{ address: mainnetUsdc.address, topics: [], data: '0x' }],
+    }
+    const waitForTransaction = vi.fn(async () => receipt)
+    const transport = new RelayQuoteTransport({
+      chains: [chainTransport(mainnetUsdc.chainId, 'evm', waitForTransaction)],
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        statusCalls += 1
+        return jsonResponse({ status: 'success', txHashes: ['0xdest'] })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 5,
+    })
+    const quote = (await transport.quote(
+      request({ tokenOut: mainnetUsdc }),
+    )) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(statusCalls).toBe(1)
+    expect(waitForTransaction).toHaveBeenCalledTimes(1)
+    expect(waitForTransaction).toHaveBeenCalledWith('0xdest')
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.blockNumber).toBe(99n)
+    expect(result.gasUsed).toBe(21000n)
+    expect(result.hash).toBe('0xdest')
+    expect(result.txReceipt.logs).toEqual(receipt.chainType === 'evm' ? receipt.logs : [])
+    expect(typeof result.filledAt).toBe('number')
+  })
+
+  it('returns a failed fill when the destination receipt reverted', async () => {
+    const transport = new RelayQuoteTransport({
+      chains: [
+        chainTransport(mainnetUsdc.chainId, 'evm', async () => ({
+          chainType: 'evm',
+          hash: '0xdest',
+          chainId: mainnetUsdc.chainId,
+          status: 'reverted',
+          blockNumber: 3n,
+          gasUsed: 21000n,
+          logs: [],
+          revertReason: 'execution failed',
+        })),
+      ],
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        return jsonResponse({ status: 'success', txHashes: ['0xdest'] })
       },
       sleep: async () => undefined,
     })
+    const quote = (await transport.quote(
+      request({ tokenOut: mainnetUsdc }),
+    )) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') {
+      throw new Error('expected a failed fill')
+    }
+    expect(result.transactionId).toBe('0xdest')
+    expect(result.error.message).toMatch(/reverted/i)
+  })
+
+  it('keeps polling Relay for block and gas when no destination chain is registered', async () => {
+    let statusCalls = 0
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        statusCalls += 1
+        if (statusCalls === 1) {
+          return jsonResponse({ status: 'pending', txHashes: ['0xdest'] })
+        }
+        return jsonResponse({
+          status: 'success',
+          txHashes: ['0xdest'],
+          blockNumber: '15',
+          gasUsed: '21000',
+        })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 5,
+    })
+    const quote = (await transport.quote(
+      request({ tokenOut: mainnetUsdc }),
+    )) as CrossChainQuote
+    const result = await quote.waitForFill({ originHash: '0xorigin' })
+    expect(statusCalls).toBe(2)
+    expect(result.status).toBe('success')
+    if (result.status !== 'success' || result.chainType !== 'evm') {
+      throw new Error('expected an EVM success')
+    }
+    expect(result.blockNumber).toBe(15n)
+    expect(result.gasUsed).toBe(21000n)
+  })
+
+  it('times out when Relay success never includes a destination hash', async () => {
+    let statusCalls = 0
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        statusCalls += 1
+        return jsonResponse({ status: 'success', inTxHashes: ['0xorigin'] })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 3,
+    })
     const quote = (await transport.quote(request())) as CrossChainQuote
     await expect(quote.waitForFill({ originHash: '0xorigin' })).rejects.toThrow(
-      /missing a destination slot/,
+      /fill was not observed before the poll cap/,
+    )
+    expect(statusCalls).toBe(3)
+  })
+
+  it('times out when a destination hash never gets a receipt', async () => {
+    const transport = new RelayQuoteTransport({
+      fetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          return jsonResponse(relayQuoteBody)
+        }
+        return jsonResponse({ status: 'success', txHashes: ['0xdest'] })
+      },
+      sleep: async () => undefined,
+      pollMaxAttempts: 2,
+    })
+    const quote = (await transport.quote(
+      request({ tokenOut: mainnetUsdc }),
+    )) as CrossChainQuote
+    await expect(quote.waitForFill({ originHash: '0xorigin' })).rejects.toThrow(
+      /destination hash was seen but the receipt was not available/,
     )
   })
 })

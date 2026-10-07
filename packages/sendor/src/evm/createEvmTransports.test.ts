@@ -67,7 +67,12 @@ describe('createEvmChainTransport', () => {
       blockNumber: 4n,
       gasUsed: 21_000n,
     }))
+    const getTransaction = vi.fn(async () => ({ gas: 50_000n }))
     vi.mocked(withRpcFallback).mockImplementation(async (fn, opts) => {
+      if (opts.operation === 'evm.getTransaction') {
+        expect(opts.mode).toBe('sequential')
+        return fn({ getTransaction }, provider)
+      }
       expect(opts.mode).toBe('race')
       expect(opts.operation).toBe('evm.getTransactionReceipt')
       expect(opts.rpcUrls).toEqual(rpcUrls)
@@ -81,6 +86,7 @@ describe('createEvmChainTransport', () => {
     expect(chain.vm).toBe('evm')
     const receipt = await chain.waitForTransaction('0xabc')
     expect(getTransactionReceipt).toHaveBeenCalledWith({ hash: '0xabc' })
+    expect(getTransaction).toHaveBeenCalledWith({ hash: '0xabc' })
     expect(receipt).toEqual({
       chainType: 'evm',
       hash: '0xabc',
@@ -88,6 +94,7 @@ describe('createEvmChainTransport', () => {
       status: 'success',
       blockNumber: 4n,
       gasUsed: 21_000n,
+      gasLimit: 50_000n,
       logs: [],
     })
   })
@@ -115,7 +122,17 @@ describe('createEvmChainTransport', () => {
 
     await chain.waitForTransaction('0xabc')
 
-    expect(modes).toEqual(['race', 'race', 'race', 'race', 'race', 'race', 'race', 'race'])
+    expect(modes).toEqual([
+      'race',
+      'race',
+      'race',
+      'race',
+      'race',
+      'race',
+      'race',
+      'race',
+      'sequential',
+    ])
     expect(clock.sleeps).toEqual([200, 400, 800, 1_600, 3_200, 4_000, 4_000])
   })
 

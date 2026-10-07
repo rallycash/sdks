@@ -14,6 +14,7 @@ import {
   RelayQuoteTransport,
   Sendor,
   SOLANA_CHAIN_ID,
+  UniswapQuoteTransport,
   ZeroExQuoteTransport,
   createEvmChainTransport,
   createSvmChainTransport,
@@ -34,6 +35,7 @@ const sendor = new Sendor({
     new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
     new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
     new RelayQuoteTransport({ apiKey: relayApiKey }),
+    new UniswapQuoteTransport({ paths, publicClient }),
   ],
 })
 ```
@@ -88,10 +90,15 @@ Same-chain `Quote`:
   prepared:
     | { vm: "evm"; chainId: number; to: string; data?: string; value?: bigint }
     | { vm: "svm"; chainId: number; serialized: string }
+  timings?: {
+    requestedAt?: number
+    quotePreparedAt?: number
+    transactionPreparedAt?: number
+  }
 }
 ```
 
-Cross-chain `Quote` adds `destinationChainId`, `destinationVm`, and `waitForFill`. `expectedAmountOut` is the quoter's estimate. The settled `amountOut` on a same-chain success is parsed from the confirmed transaction.
+Cross-chain `Quote` adds `destinationChainId`, `destinationVm`, and `waitForFill`. `expectedAmountOut` is the quoter's estimate. The settled `amountOut` on a same-chain success is parsed from the confirmed transaction. `timings` is set by `Sendor.quote`: `requestedAt` when the quote starts, `quotePreparedAt` when the winning quoter returns, and `transactionPreparedAt` when that quote has a prepared transaction.
 
 ## `send`
 
@@ -109,6 +116,7 @@ const swap = await sendor.send({
   hash: string
   quote: Quote
   sentAt: number
+  timings: SwapTimings
   waitForConfirmation: (options?: {
     timeout?: number
     poll?: { intervalMs?: number; maxIntervalMs?: number }
@@ -117,7 +125,22 @@ const swap = await sendor.send({
 }
 ```
 
-`sentAt` is the millisecond timestamp from when `sendTransaction` finished. It stays on the swap after confirmation.
+`sentAt` is the millisecond timestamp from when `sendTransaction` finished. It is the same number as `timings.submittedAt`. `timings` also keeps the quote stamps and adds `signedAt`.
+
+`hooks.onSwapEvent` receives one event per stage:
+
+```ts
+{
+  stage: "requested" | "quoted" | "prepared" | "signed" | "submitted" | "confirmed" | "filled"
+  status: "ok" | "failed"
+  at: number
+  quote?: Quote
+  hash?: string
+  error?: unknown
+}
+```
+
+A success emits each stage once, in that order, with `status: "ok"`. A failure emits that prefix, then one `failed` on the stage that stopped, then nothing further. Same-chain `confirmed` and `filled` fire back to back. Cross-chain waits between them. `at` is captured before the callback runs. Constructor and per-send listeners both run, constructor first. `SuccessResult.filledAt` is the `filled` stamp.
 
 `SwapConfirmation`:
 
@@ -128,7 +151,7 @@ const swap = await sendor.send({
 }
 ```
 
-`confirmedAt` is the millisecond timestamp when the receipt or signature was observed, including a reverted landing. `hash` is the origin transaction hash (EVM) or signature (Solana). `TxReceipt` is `EvmTxReceipt | SvmTxReceipt` (fields below). `SwapResult` is `SuccessResult | FailedResult`. Landed failures (`TransactionReverted`, `SlippageExceeded`, `TransactionDropped`) resolve from `waitForSwapResult` as `FailedResult` and are not thrown. `send()` throws `SwapPreparationFailed` when the wallet, chain, or signed payload is invalid before broadcast. `waitForConfirmation({ timeout })` throws `TransactionTimeout` when the wait exceeds `timeout` milliseconds. That timeout is not a `FailedResult`. Omit `timeout` to wait until the transaction lands.
+`confirmedAt` is the millisecond timestamp when the receipt or signature was observed, including a reverted landing. `hash` is the origin transaction hash (EVM) or signature (Solana). `TxReceipt` is `EvmTxReceipt | SvmTxReceipt` (fields below). `SwapResult` is `SuccessResult | FailedResult`. Landed failures (`TransactionReverted`, `SlippageExceeded`, `OutOfGas`, `InsufficientBalance`, `TransactionDropped`) resolve from `waitForSwapResult` as `FailedResult` and are not thrown. `send()` throws `SwapPreparationFailed` when the wallet, chain, or signed payload is invalid before broadcast. `waitForConfirmation({ timeout })` throws `TransactionTimeout` when the wait exceeds `timeout` milliseconds. That timeout is not a `FailedResult`. Omit `timeout` to wait until the transaction lands.
 
 ## `createEvmChainTransport`
 
@@ -170,6 +193,7 @@ const receipt = await chain.waitForTransaction(sent.hash, {
   status: "success" | "reverted"
   blockNumber: bigint
   gasUsed: bigint
+  gasLimit?: bigint
   logs: ReadonlyArray<{
     address?: string | null
     topics?: ReadonlyArray<string | null> | null
@@ -324,6 +348,48 @@ const signed = await wallet.signTransaction({
   vm: "svm"
   chainId: number
   serialized: string
+}
+```
+
+## `UniswapQuoteTransport`
+
+Same-chain EVM quotes for injected Uniswap paths. Paths may be different pairs. `supports` is true when at least one path matches the request tokenIn, tokenOut, and chain. `quote` simulates only those paths and keeps the highest `expectedAmountOut`. This is not an aggregator HTTP API. `publicClient` is injected and runs the Universal Router simulation. Addresses live in `UNISWAP_CHAIN_CONTRACTS` (Base `8453`: Universal Router, Permit2, wrapped native). A chain missing from that map is not quoted.
+
+```ts
+import { UniswapQuoteTransport, UNISWAP_CHAIN_CONTRACTS } from "@rallycash/sendor"
+
+const quoter = new UniswapQuoteTransport({
+  paths: [
+    {
+      chainId: 8453,
+      tokenIn: usdc,
+      tokenOut: weth,
+      hops: [{ protocol: "UNIV3", tokenIn: usdc, tokenOut: weth, fee: 500 }],
+    },
+  ],
+  publicClient,
+  slippageBps: 50,
+})
+
+UNISWAP_CHAIN_CONTRACTS[8453].universalRouter
+```
+
+`UniswapSwapPath`:
+
+```ts
+{
+  chainId: number
+  tokenIn: string
+  tokenOut: string
+  hops: {
+    protocol: "UNIV2" | "UNIV3" | "UNIV4"
+    tokenIn: string
+    tokenOut: string
+    fee?: number | null
+    tickSpacing?: number | null
+    hooks?: string | null
+    poolId?: string | null
+  }[]
 }
 ```
 
@@ -515,10 +581,12 @@ SVM `SuccessResult`:
 }
 ```
 
-`FailedResult` (reverted EVM receipt, failed Solana program, or a dropped transaction). `txReceipt` is present only when the chain returned one. There is no `amountOut`. A landed revert is `TransactionReverted`. A confirmation timeout throws `TransactionTimeout` instead.
+`FailedResult` (reverted EVM receipt, failed Solana program, or a dropped transaction). `txReceipt` is present only when the chain returned one. There is no `amountOut`. A landed revert is `TransactionReverted`, unless that revert is slippage (`SlippageExceeded`), out of gas (`OutOfGas`), or an insufficient token balance (`InsufficientBalance`). A confirmation timeout throws `TransactionTimeout` instead.
 
 ```ts
 import {
+  InsufficientBalance,
+  OutOfGas,
   SlippageExceeded,
   SwapPreparationFailed,
   TransactionDropped,
@@ -572,9 +640,11 @@ if (failed.status === "failed" && TransactionReverted.matchesError(failed.error)
 
 The same `matchesError()` check works for the other landed failures on `FailedResult`:
 
-- `SlippageExceeded` when the filled amount is under the quote minimum, or the revert reason is slippage (`reason`, `expectedMinAmountOut`, `quotedAmountOut`, `amountOut`)
+- `SlippageExceeded` when the filled amount is under the quote minimum, the revert reason is slippage (Universal Router `V2TooLittleReceived` / `V3TooLittleReceived` / `V4TooLittleReceived`, 0x `TooMuchSlippage`), or a landed Solana instruction fails with custom code 6001 (Jupiter / Arena), 6010 (OKX min return), or 6018 (Raydium CLMM), or a Solana log mentions slippage (`reason`, `expectedMinAmountOut`, `quotedAmountOut`, `amountOut`)
+- `OutOfGas` when an EVM revert has no earlier failure and `gasUsed / gasLimit >= 0.95` (`txHash`, `gasUsed`, `gasLimit`). `gasLimit` comes from `eth_getTransaction` after the receipt
+- `InsufficientBalance` when a known ERC-20 balance or allowance revert matches, when the taker's `tokenIn` balance at the revert block is below `amountIn`, or when a Solana log or instruction error reports insufficient funds or insufficient lamports (`txHash`, `reason`, `balance`, `amountIn`)
 - `TransactionDropped` when the transaction is gone from the mempool (`txHash`)
 
 Each of those errors keeps the underlying message in `error.message` and sets `error.cause` when there was an original error.
 
-`SendorTransportError` remains for transport failures that are not a revert, drop, timeout, or slippage. A dropped confirmation leaves `txReceipt` unset.
+`SendorTransportError` remains for transport failures that are not a revert, drop, timeout, slippage, out of gas, or insufficient balance. A dropped confirmation leaves `txReceipt` unset.

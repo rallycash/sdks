@@ -1,5 +1,5 @@
 import { withRpcFallback, type RpcProvider } from '@rallycash/rpc'
-import { createPublicClient, http } from 'viem'
+import { createPublicClient, erc20Abi, http, isAddress } from 'viem'
 import { SendorConfigError, SendorTransportError, TransactionTimeout } from '../errors.js'
 import type {
   ChainTransport,
@@ -50,6 +50,44 @@ export function createEvmChainTransport(input: {
       },
     )
 
+  const readGasLimit = async (hash: `0x${string}`): Promise<bigint | undefined> => {
+    try {
+      const transaction = await withRpcFallback(
+        (client) => client.getTransaction({ hash }),
+        {
+          rpcUrls,
+          mode: 'sequential',
+          operation: 'evm.getTransaction',
+          createClient,
+        },
+      )
+      return transaction.gas
+    } catch {
+      return undefined
+    }
+  }
+
+  const readGasLimitWithinDeadline = async (
+    hash: `0x${string}`,
+    deadline: number | null,
+    now: () => number,
+    txHash: string,
+    lastError: unknown,
+  ): Promise<bigint | undefined> => {
+    if (pastDeadline(deadline, now)) return undefined
+    try {
+      return await withDeadline(
+        readGasLimit(hash),
+        deadline,
+        now,
+        () => new TransactionTimeout(txHash, lastError),
+      )
+    } catch (error) {
+      if (TransactionTimeout.matchesError(error)) return undefined
+      throw error
+    }
+  }
+
   return {
     chainId: input.chainId,
     vm: 'evm',
@@ -80,6 +118,47 @@ export function createEvmChainTransport(input: {
       )
       return { hash }
     },
+    async readTokenBalance(input) {
+      if (!isAddress(input.walletAddress)) {
+        throw new SendorTransportError('evm', 'wallet address is not an EVM address')
+      }
+      const walletAddress = input.walletAddress
+      if (isNativeSwapToken(input.tokenAddress)) {
+        return withRpcFallback(
+          (client) =>
+            client.getBalance({
+              address: walletAddress,
+              blockNumber: input.blockNumber,
+            }),
+          {
+            rpcUrls,
+            mode: 'sequential',
+            operation: 'evm.getBalance',
+            createClient,
+          },
+        )
+      }
+      if (!isAddress(input.tokenAddress)) {
+        throw new SendorTransportError('evm', 'token address is not an EVM address')
+      }
+      const tokenAddress = input.tokenAddress
+      return withRpcFallback(
+        (client) =>
+          client.readContract({
+            address: tokenAddress,
+            abi: erc20Abi,
+            functionName: 'balanceOf',
+            args: [walletAddress],
+            blockNumber: input.blockNumber,
+          }),
+        {
+          rpcUrls,
+          mode: 'sequential',
+          operation: 'evm.balanceOf',
+          createClient,
+        },
+      )
+    },
     async waitForTransaction(
       hash: string,
       options?: WaitForTransactionOptions,
@@ -99,6 +178,8 @@ export function createEvmChainTransport(input: {
             now,
             () => new TransactionTimeout(hash, lastError),
           )
+          const gasLimit = await readGasLimitWithinDeadline(txHash, deadline, now, hash, lastError)
+          const revertReason = optionalStringField(receipt, 'revertReason')
           return {
             chainType: 'evm',
             hash: receipt.transactionHash,
@@ -106,6 +187,8 @@ export function createEvmChainTransport(input: {
             status: receipt.status,
             blockNumber: receipt.blockNumber,
             gasUsed: receipt.gasUsed,
+            ...(gasLimit !== undefined ? { gasLimit } : {}),
+            ...(revertReason !== undefined ? { revertReason } : {}),
             logs: receipt.logs ?? [],
           }
         } catch (error) {
@@ -120,6 +203,22 @@ export function createEvmChainTransport(input: {
       }
     },
   }
+}
+
+const NATIVE_SWAP_TOKENS = new Set([
+  '0x0000000000000000000000000000000000000000',
+  '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+])
+
+function isNativeSwapToken(address: string): boolean {
+  return NATIVE_SWAP_TOKENS.has(address.toLowerCase())
+}
+
+function optionalStringField(value: object, key: string): string | undefined {
+  if (Array.isArray(value)) return undefined
+  const match = Object.entries(value).find(([entryKey]) => entryKey === key)
+  const field = match?.[1]
+  return typeof field === 'string' && field.trim() ? field : undefined
 }
 
 function evmRpcSignal(provider: RpcProvider): AbortSignal {
