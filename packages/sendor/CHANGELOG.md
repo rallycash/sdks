@@ -1,5 +1,11 @@
 # sendor
 
+## 0.5.0
+
+### Minor Changes
+
+- 52bd201: Add OkxQuoteTransport for same-chain EVM and Solana swaps.
+
 ## 0.4.1
 
 ### Patch Changes
