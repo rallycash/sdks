@@ -1,5 +1,11 @@
 # sendor
 
+## 0.6.1
+
+### Patch Changes
+
+- 69f243c: OKX quotes sign with HMAC-SHA256 without `crypto.subtle`, so React Native can quote before the proxy re-signs.
+
 ## 0.6.0
 
 ### Minor Changes
