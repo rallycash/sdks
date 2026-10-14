@@ -172,6 +172,7 @@ export class OkxQuoteTransport implements QuoteTransport {
     })
     if (chainIndex !== OKX_SOLANA_CHAIN_INDEX) {
       params.set('approveTransaction', 'true')
+      params.set('approveAmount', request.amountIn.toString())
     }
     const query = `?${params.toString()}`
     const timestamp = new Date().toISOString()

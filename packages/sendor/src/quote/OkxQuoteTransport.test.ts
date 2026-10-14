@@ -174,6 +174,7 @@ describe('OkxQuoteTransport', () => {
       expect(url).toContain('amount=1000000')
       expect(url).toContain('slippagePercent=0.5')
       expect(url).toContain('approveTransaction=true')
+      expect(url).toContain('approveAmount=1000000')
       return jsonResponse(
         swapBody({
           toTokenAmount: '900',
@@ -235,6 +236,7 @@ describe('OkxQuoteTransport', () => {
       expect(url).toContain(`chainIndex=${OKX_SOLANA_CHAIN_INDEX}`)
       expect(url).not.toContain(`chainIndex=${SOLANA_CHAIN_ID}`)
       expect(url).not.toContain('approveTransaction=')
+      expect(url).not.toContain('approveAmount=')
       expect(init?.headers?.['OK-ACCESS-KEY']).toBe('okx-key')
       expect(init?.headers?.['OK-ACCESS-PASSPHRASE']).toBe('okx-passphrase')
       expect(init?.headers?.['OK-ACCESS-SIGN']).toBeTruthy()
