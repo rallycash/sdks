@@ -1,5 +1,11 @@
 # sendor
 
+## 0.8.0
+
+### Minor Changes
+
+- 232e0c9: Land Solana swaps through Temporal. The chain transport inserts a configurable tip before sign and fans one signature out to the host's regions, with Arena's tip schedule as the default.
+
 ## 0.7.0
 
 ### Minor Changes
