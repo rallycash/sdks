@@ -69,13 +69,15 @@ function request(overrides?: Partial<QuoteRequest>): QuoteRequest {
   }
 }
 
+function submitsHash(hash: string): ChainTransport['prepareSend'] {
+  return async (prepared) => ({ prepared, submit: async () => ({ hash, landing: null }) })
+}
+
 function mockChain(chainId = 8453): ChainTransport {
   return {
     chainId,
     vm: 'evm',
-    async sendTransaction() {
-      return { hash: '0xhash' }
-    },
+    prepareSend: submitsHash('0xhash'),
     async waitForTransaction(hash) {
       return {
         chainType: 'evm' as const,
@@ -486,7 +488,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction,
     }
     const sendor = new Sendor({
@@ -729,7 +731,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async () => {
         throw new Error('dropped')
       },
@@ -781,7 +783,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm',
         hash,
@@ -820,7 +822,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: 'svm-sig' }),
+      prepareSend: submitsHash('svm-sig'),
       waitForTransaction: async () => ({
         chainType: 'svm' as const,
         signature: 'svm-sig',
@@ -853,7 +855,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm' as const,
         hash,
@@ -891,7 +893,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async () => {
         throw cause
       },
@@ -919,7 +921,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm' as const,
         hash,
@@ -963,7 +965,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm' as const,
         hash,
@@ -995,7 +997,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       readTokenBalance: async () => 1n,
       waitForTransaction: async (hash) => ({
         chainType: 'evm' as const,
@@ -1032,7 +1034,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm' as const,
         hash,
@@ -1076,9 +1078,12 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => {
-        throw new Error('transaction not found in mempool')
-      },
+      prepareSend: async (prepared) => ({
+        prepared,
+        submit: async () => {
+          throw new Error('transaction not found in mempool')
+        },
+      }),
       waitForTransaction: async () => {
         throw new Error('should not wait')
       },
@@ -1107,7 +1112,7 @@ describe('Sendor.send', () => {
     const chain: ChainTransport = {
       chainId: 8453,
       vm: 'evm',
-      sendTransaction: async () => ({ hash: '0xhash' }),
+      prepareSend: submitsHash('0xhash'),
       waitForTransaction: async (hash) => ({
         chainType: 'evm',
         hash,

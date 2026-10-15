@@ -50,13 +50,25 @@ describe('createEvmChainTransport', () => {
     })
     const chain = createEvmChainTransport({ chainId: 8453, rpcUrls })
 
-    const sent = await chain.sendTransaction({
-      vm: 'evm',
-      chainId: 8453,
-      serialized: '0x02',
+    const prepared = { vm: 'evm' as const, chainId: 8453, to: '0xto', data: '0x' }
+    const pending = await chain.prepareSend(prepared, {
+      quote: {
+        kind: 'same-chain',
+        source: 'test',
+        tokenIn: { chainId: 8453, address: '0xin', decimals: 18 },
+        tokenOut: { chainId: 8453, address: '0xout', decimals: 18 },
+        amountIn: 1n,
+        expectedAmountOut: 1n,
+        originChainId: 8453,
+        originVm: 'evm',
+        prepared,
+      },
+      landing: {},
     })
+    const sent = await pending.submit({ vm: 'evm', chainId: 8453, serialized: '0x02' })
 
-    expect(sent).toEqual({ hash: '0xhash' })
+    expect(pending.prepared).toBe(prepared)
+    expect(sent).toEqual({ hash: '0xhash', landing: null })
     expect(sendRawTransaction).toHaveBeenCalledWith({ serializedTransaction: '0x02' })
   })
 

@@ -34,12 +34,6 @@ export type SvmRpcLike = {
       value: ReadonlyArray<SvmAccountInfo | null> | null
     }>
   }
-  sendTransaction(
-    encodedTransaction: string,
-    config?: { encoding?: 'base64'; skipPreflight?: boolean },
-  ): {
-    send(): Promise<string>
-  }
   getTransaction(signature: string): {
     send(): Promise<SvmParsedTransaction | null>
   }

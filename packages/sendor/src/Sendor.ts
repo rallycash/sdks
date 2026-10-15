@@ -25,6 +25,8 @@ import type {
   EvmSwapResult,
   ExecutedSwap,
   FailedResult,
+  LandingReport,
+  PendingSend,
   PreparedTx,
   Quote,
   SwapConfirmation,
@@ -192,6 +194,7 @@ export class Sendor {
 
     let wallet: WalletTransport
     let chain: ChainTransport | undefined
+    let submit: PendingSend['submit'] | undefined
     let signed: SignedTx | undefined
     let signTypedData: ((typedData: Eip712TypedData) => Promise<string>) | undefined
     let signedAt: number | undefined
@@ -246,7 +249,12 @@ export class Sendor {
         }
         chain = registered
 
-        signed = await signPrepared(wallet, quote.prepared)
+        const pending = await registered.prepareSend(quote.prepared, {
+          quote,
+          landing: input.landing ?? {},
+        })
+        submit = pending.submit
+        signed = await signPrepared(wallet, pending.prepared)
         if (signed.vm !== wallet.vm || signed.chainId !== wallet.chainId) {
           throw new SendorWalletMismatchError(
             `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
@@ -272,6 +280,7 @@ export class Sendor {
     }
 
     let hash: string
+    let landing: LandingReport | null = null
     try {
       if (quote.executeSvmOrigin) {
         if (wallet.vm !== 'svm') {
@@ -303,11 +312,12 @@ export class Sendor {
         )
         hash = submitted.hash
       } else {
-        if (!chain || !signed) {
+        if (!submit || !signed) {
           throw new SendorConfigError('missing signed origin transaction')
         }
-        const sent = await chain.sendTransaction(signed)
+        const sent = await submit(signed)
         hash = sent.hash
+        landing = sent.landing
       }
     } catch (error) {
       const stage: SwapStage = signedAt === undefined ? 'signed' : 'submitted'
@@ -376,6 +386,7 @@ export class Sendor {
       quote,
       sentAt: submittedAt,
       timings,
+      landing,
       waitForConfirmation: (options) => begin(options).confirmation,
       waitForSwapResult: () => begin().result,
     }
@@ -670,6 +681,7 @@ function failedSend({
     quote,
     sentAt: at,
     timings,
+    landing: null,
     waitForConfirmation: async () => {
       await settled
       throw failed.error
@@ -719,7 +731,7 @@ function isChainValidationError(error: unknown): boolean {
     message.includes('cannot send') ||
     message.includes('does not match chain') ||
     message.includes('signed transaction is empty') ||
-    message.includes('empty signature') ||
+    message.includes('has no landing tip') ||
     message.includes('did not return base64')
   )
 }

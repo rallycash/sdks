@@ -101,7 +101,9 @@ function swapBody(input: {
 const chain: ChainTransport = {
   chainId: 8453,
   vm: 'evm',
-  sendTransaction: async () => ({ hash: '0xabc' }),
+  prepareSend: async () => {
+    throw new Error('unused')
+  },
   waitForTransaction: async () => {
     throw new Error('unused')
   },

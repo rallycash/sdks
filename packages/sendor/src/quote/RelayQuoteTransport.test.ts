@@ -55,7 +55,9 @@ function chainTransport(
   return {
     chainId,
     vm,
-    sendTransaction: async () => ({ hash: '0xunused' }),
+    prepareSend: async () => {
+      throw new Error('unused')
+    },
     waitForTransaction,
   }
 }

@@ -64,11 +64,27 @@ export type {
 } from './quote/ZeroExQuoteTransport.js'
 export { Sendor } from './Sendor.js'
 export { createSvmChainTransport } from './svm/createSvmChainTransport.js'
-export type { SvmRpcLike } from './svm/createSvmChainTransport.js'
+export type { SvmLandingConfig, SvmRpcLike } from './svm/createSvmChainTransport.js'
+export type {
+  Lamports,
+  LandingRegion,
+  PublicRpcMode,
+  TipBracket,
+  TipPercentile,
+} from './svm/landing.js'
+export {
+  DEFAULT_MIN_TIP_LAMPORTS,
+  DEFAULT_STABLECOIN_MINTS,
+  DEFAULT_TEMPORAL_REGIONS,
+  DEFAULT_TIP_ACCOUNTS,
+  DEFAULT_TIP_BRACKETS,
+  DEFAULT_TIP_FLOOR_FALLBACK,
+  DEFAULT_TIP_FLOOR_URL,
+} from './svm/landing.js'
 export { createSvmWalletTransport } from './svm/createSvmWalletTransport.js'
 export type { SvmSignMessage, SvmSignTransaction } from './svm/createSvmWalletTransport.js'
 export { SOLANA_CHAIN_ID } from './svm/solanaChainId.js'
-export { isEvmPreparedSignature } from './types.js'
+export { isEvmPreparedSignature, usdCents } from './types.js'
 export type {
   ChainTransport,
   ChainType,
@@ -83,7 +99,16 @@ export type {
   EvmWalletTransport,
   ExecutedSwap,
   FailedResult,
+  LandingReport,
+  LandingRequest,
+  LandingTargetId,
+  MevMode,
+  PendingSend,
+  SendOrder,
+  Submitted,
   SwapConfirmation,
+  TipSkipReason,
+  UsdCents,
   PreparedTx,
   Quote,
   QuoteAllowance,
