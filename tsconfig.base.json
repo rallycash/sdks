@@ -19,7 +19,9 @@
       "@rallycash/rpc": ["./packages/rpc/src/index.ts"],
       "@rallycash/rpc/*": ["./packages/rpc/src/*"],
       "@rallycash/sendor": ["./packages/sendor/src/index.ts"],
-      "@rallycash/sendor/*": ["./packages/sendor/src/*"]
+      "@rallycash/sendor/*": ["./packages/sendor/src/*"],
+      "@rallycash/numbers": ["./packages/numbers/src/index.ts"],
+      "@rallycash/numbers/*": ["./packages/numbers/src/*"]
     }
   }
 }
