@@ -1,3 +1,5 @@
+import { SendorConfigError } from './errors.js'
+import type { Lamports } from './svm/landing.js'
 import type { SvmRpcLike } from './svm/svmRpc.js'
 import type { SvmParsedTransaction } from './svm/svmTransaction.js'
 
@@ -240,12 +242,69 @@ export type TokenBalanceRead = {
   blockNumber: bigint
 }
 
+/**
+ * The chain decides the exact bytes the wallet signs and returns a submit bound to that
+ * decision. EVM returns `prepared` unchanged.
+ */
 export type ChainTransport = {
   chainId: number
   vm: Vm
-  sendTransaction(signed: SignedTx): Promise<{ hash: string }>
+  prepareSend(prepared: PreparedTx, order: SendOrder): Promise<PendingSend>
   waitForTransaction(hash: string, options?: WaitForTransactionOptions): Promise<TxReceipt>
   readTokenBalance?(input: TokenBalanceRead): Promise<bigint>
+}
+
+export type SendOrder = {
+  quote: Quote
+  landing: LandingRequest
+}
+
+export type PendingSend = {
+  prepared: PreparedTx
+  /** Resolves on the first target that accepts. Never aborts the others. */
+  submit(signed: SignedTx): Promise<Submitted>
+}
+
+export type Submitted = {
+  /** Derived locally from the signed bytes, never taken from a provider response. */
+  hash: string
+  landing: LandingReport | null
+}
+
+/** The user's MEV pill. `reduced` and `secure` route identically on Solana today. */
+export type MevMode = 'fast' | 'reduced' | 'secure'
+
+export type UsdCents = bigint & { readonly __brand: 'UsdCents' }
+
+export function usdCents(cents: bigint): UsdCents {
+  if (cents < 0n) throw new SendorConfigError('usdCents must not be negative')
+  return cents as UsdCents
+}
+
+export type LandingRequest = {
+  /** Overrides the order value Sendor infers from a stablecoin leg of the quote. */
+  orderValueUsdCents?: UsdCents
+  /** Omit for auto. `reduced` or `secure` always tips and skips public RPCs. */
+  mev?: MevMode
+}
+
+export type TipSkipReason =
+  | 'below-tip-threshold'
+  | 'co-signed'
+  | 'too-large'
+  | 'removed-by-signer'
+
+/** Labels, not URLs, so API keys never reach logs. */
+export type LandingTargetId = `temporal:${string}` | `rpc:${number}`
+
+export type LandingReport = {
+  /** Read back from the signed bytes. Null when no tip was signed. */
+  tipLamports: Lamports | null
+  mev: MevMode
+  /** Why the signed bytes carry no tip. */
+  tipSkipped: TipSkipReason | null
+  targets: readonly LandingTargetId[]
+  acceptedBy: LandingTargetId
 }
 
 type WalletTransportBase<V extends Vm> = {
@@ -320,6 +379,7 @@ export type SendInput = {
   quote: Quote
   wallet?: WalletTransport
   hooks?: SwapHooks
+  landing?: LandingRequest
 }
 
 export type SwapConfirmation = {
@@ -332,6 +392,7 @@ export type ExecutedSwap = {
   quote: Quote
   sentAt: number
   timings: SwapTimings
+  landing: LandingReport | null
   waitForConfirmation: (options?: WaitForTransactionOptions) => Promise<SwapConfirmation>
   waitForSwapResult: () => Promise<SwapResult>
 }

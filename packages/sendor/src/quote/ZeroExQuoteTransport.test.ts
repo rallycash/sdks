@@ -24,7 +24,6 @@ function solanaRpcStub(blockhash: string, lastValidBlockHeight: bigint): SvmRpcL
       }),
     }),
     getSignatureStatuses: () => ({ send: async () => ({ value: [null] }) }),
-    sendTransaction: () => ({ send: async () => 'sig' }),
     getTransaction: () => ({ send: async () => null }),
   }
 }

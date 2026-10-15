@@ -4,6 +4,7 @@ import { SendorConfigError, SendorTransportError, TransactionTimeout } from '../
 import type {
   ChainTransport,
   SignedTx,
+  Submitted,
   TransactionPollOptions,
   TxReceipt,
   WaitForTransactionOptions,
@@ -88,35 +89,39 @@ export function createEvmChainTransport(input: {
     }
   }
 
+  const sendTransaction = async (signed: SignedTx): Promise<Submitted> => {
+    if (signed.vm !== 'evm') {
+      throw new SendorTransportError('evm', `evm chain cannot send ${signed.vm} transaction`)
+    }
+    if (signed.chainId !== input.chainId) {
+      throw new SendorTransportError(
+        'evm',
+        `signed chain ${signed.chainId} does not match chain ${input.chainId}`,
+      )
+    }
+    if (!signed.serialized.trim()) {
+      throw new SendorTransportError('evm', 'signed transaction is empty')
+    }
+    const hash = await withRpcFallback(
+      (client) =>
+        client.sendRawTransaction({
+          serializedTransaction: signed.serialized as `0x${string}`,
+        }),
+      {
+        rpcUrls,
+        mode: 'race',
+        operation: 'evm.sendRawTransaction',
+        createClient,
+      },
+    )
+    return { hash, landing: null }
+  }
+
   return {
     chainId: input.chainId,
     vm: 'evm',
-    async sendTransaction(signed: SignedTx) {
-      if (signed.vm !== 'evm') {
-        throw new SendorTransportError('evm', `evm chain cannot send ${signed.vm} transaction`)
-      }
-      if (signed.chainId !== input.chainId) {
-        throw new SendorTransportError(
-          'evm',
-          `signed chain ${signed.chainId} does not match chain ${input.chainId}`,
-        )
-      }
-      if (!signed.serialized.trim()) {
-        throw new SendorTransportError('evm', 'signed transaction is empty')
-      }
-      const hash = await withRpcFallback(
-        (client) =>
-          client.sendRawTransaction({
-            serializedTransaction: signed.serialized as `0x${string}`,
-          }),
-        {
-          rpcUrls,
-          mode: 'race',
-          operation: 'evm.sendRawTransaction',
-          createClient,
-        },
-      )
-      return { hash }
+    async prepareSend(prepared) {
+      return { prepared, submit: sendTransaction }
     },
     async readTokenBalance(input) {
       if (!isAddress(input.walletAddress)) {
