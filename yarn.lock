@@ -648,6 +648,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rallycash/cache@workspace:packages/cache":
+  version: 0.0.0-use.local
+  resolution: "@rallycash/cache@workspace:packages/cache"
+  dependencies:
+    "@rallycash/logger": "workspace:*"
+    "@types/uuid": "npm:^10.0.0"
+    typebox: "npm:^1.1.5"
+    uuid: "npm:^11.0.0"
+  languageName: unknown
+  linkType: soft
+
+"@rallycash/logger@workspace:*, @rallycash/logger@workspace:packages/logger":
+  version: 0.0.0-use.local
+  resolution: "@rallycash/logger@workspace:packages/logger"
+  languageName: unknown
+  linkType: soft
+
 "@rallycash/networks@workspace:packages/networks":
   version: 0.0.0-use.local
   resolution: "@rallycash/networks@workspace:packages/networks"
@@ -1708,6 +1725,13 @@ __metadata:
   dependencies:
     undici-types: "npm:~7.18.0"
   checksum: 10c0/a12196e984cb09ead549651217b4b395961ea011f3a3791a9f78311d70b5f3be343c6fc935376553c06a34c14d963d4f637ad7829837b0c88cf441919f422893
+  languageName: node
+  linkType: hard
+
+"@types/uuid@npm:^10.0.0":
+  version: 10.0.0
+  resolution: "@types/uuid@npm:10.0.0"
+  checksum: 10c0/9a1404bf287164481cb9b97f6bb638f78f955be57c40c6513b7655160beb29df6f84c915aaf4089a1559c216557dc4d2f79b48d978742d3ae10b937420ddac60
   languageName: node
   linkType: hard
 
@@ -3038,6 +3062,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"typebox@npm:^1.1.5":
+  version: 1.3.37
+  resolution: "typebox@npm:1.3.37"
+  checksum: 10c0/b688cbab438e28712e9f21991d47832361d9779137edea05422f608c0b5ea8f0956ad0343f1f08be566e6fa79148b7a70dd8842307d6233b8eb24e51d2240f50
+  languageName: node
+  linkType: hard
+
 "typescript@npm:^5.8.3":
   version: 5.9.3
   resolution: "typescript@npm:5.9.3"
@@ -3083,6 +3114,15 @@ __metadata:
   version: 0.1.2
   resolution: "universalify@npm:0.1.2"
   checksum: 10c0/e70e0339f6b36f34c9816f6bf9662372bd241714dc77508d231d08386d94f2c4aa1ba1318614f92015f40d45aae1b9075cd30bd490efbe39387b60a76ca3f045
+  languageName: node
+  linkType: hard
+
+"uuid@npm:^11.0.0":
+  version: 11.1.1
+  resolution: "uuid@npm:11.1.1"
+  bin:
+    uuid: dist/esm/bin/uuid
+  checksum: 10c0/9e3af58eba872ece5a5e76f4773a94fc78a0ef2c2444c38dbe6b42f41dadf76c01850fd783604f27986f6195e6286aef064d45987d401b2a33127b98ddf7c0c5
   languageName: node
   linkType: hard
 
