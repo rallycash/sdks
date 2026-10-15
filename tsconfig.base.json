@@ -21,7 +21,11 @@
       "@rallycash/sendor": ["./packages/sendor/src/index.ts"],
       "@rallycash/sendor/*": ["./packages/sendor/src/*"],
       "@rallycash/numbers": ["./packages/numbers/src/index.ts"],
-      "@rallycash/numbers/*": ["./packages/numbers/src/*"]
+      "@rallycash/numbers/*": ["./packages/numbers/src/*"],
+      "@rallycash/logger": ["./packages/logger/src/index.ts"],
+      "@rallycash/logger/*": ["./packages/logger/src/*"],
+      "@rallycash/cache": ["./packages/cache/src/index.ts"],
+      "@rallycash/cache/*": ["./packages/cache/src/*"]
     }
   }
 }
