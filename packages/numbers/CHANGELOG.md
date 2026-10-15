@@ -1,5 +1,11 @@
 # @rallycash/numbers
 
+## 0.3.0
+
+### Minor Changes
+
+- ecdc16e: Rename `formatUsd` to `formatUsdCompact`. Add `showCurrencySymbol`, `showNegativeSign`, and `showPositiveSign` to the display formatters.
+
 ## 0.2.0
 
 ### Minor Changes
