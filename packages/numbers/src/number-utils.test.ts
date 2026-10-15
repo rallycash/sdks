@@ -47,6 +47,17 @@ describe('NumberUtils.formatNumber', () => {
       NumberUtils.formatNumber(1_000_000_000, { abbreviateLargeNumbers: false }),
     ).toBe('1,000,000,000.00')
   })
+
+  it('shows a minus by default and a plus only when asked', () => {
+    expect(NumberUtils.formatNumber(-1.2)).toBe('-1.20')
+    expect(NumberUtils.formatNumber(-1.2, { showNegativeSign: false })).toBe(
+      '1.20',
+    )
+    expect(NumberUtils.formatNumber(1.2, { showPositiveSign: true })).toBe(
+      '+1.20',
+    )
+    expect(NumberUtils.formatNumber(0, { showPositiveSign: true })).toBe('0.00')
+  })
 })
 
 describe('NumberUtils.abbreviateNumber', () => {
@@ -70,10 +81,34 @@ describe('NumberUtils presets', () => {
   })
 
   it('formats abbreviated USD', () => {
-    expect(NumberUtils.formatUsd(1.5)).toBe('$1.50')
-    expect(NumberUtils.formatUsd(1234.5)).toBe('$1.23K')
-    expect(NumberUtils.formatUsd(-12_345_678)).toBe('-$12.35M')
-    expect(NumberUtils.formatUsd(null)).toBe('$0.00')
+    expect(NumberUtils.formatUsdCompact(1.5)).toBe('$1.50')
+    expect(NumberUtils.formatUsdCompact(1234.5)).toBe('$1.23K')
+    expect(NumberUtils.formatUsdCompact(-12_345_678)).toBe('-$12.35M')
+    expect(NumberUtils.formatUsdCompact(null)).toBe('$0.00')
+  })
+
+  it('can hide the dollar sign and choose the sign character', () => {
+    expect(
+      NumberUtils.formatUsdBalance(1234.5, { showCurrencySymbol: false }),
+    ).toBe('1,234.50')
+    expect(
+      NumberUtils.formatUsdBalance(-1.2, {
+        showCurrencySymbol: false,
+        showNegativeSign: false,
+      }),
+    ).toBe('1.20')
+    expect(
+      NumberUtils.formatUsdBalance(1.2, { showPositiveSign: true }),
+    ).toBe('+$1.20')
+    expect(
+      NumberUtils.formatUsdCompact(1234.5, { showCurrencySymbol: false }),
+    ).toBe('1.23K')
+    expect(
+      NumberUtils.formatUsdCompact(-12_345_678, { showNegativeSign: false }),
+    ).toBe('$12.35M')
+    expect(NumberUtils.formatUsdCompact(1.5, { showPositiveSign: true })).toBe(
+      '+$1.50',
+    )
   })
 
   it('formats a percentage with at most two decimals and no subscript', () => {
@@ -84,6 +119,9 @@ describe('NumberUtils presets', () => {
 
   it('formats an integer', () => {
     expect(NumberUtils.formatInteger(6737233.2323223)).toBe('6,737,233')
+    expect(
+      NumberUtils.formatInteger(12_345_678, { abbreviateLargeNumbers: false }),
+    ).toBe('12,345,678')
   })
 })
 
@@ -121,5 +159,27 @@ describe('NumberUtils.formatSwapAmount', () => {
     expect(NumberUtils.formatSwapAmount(0.000015045814)).toBe('0.0000150')
     expect(NumberUtils.formatSwapAmount(1.5e-7)).toBe('0.00000015')
     expect(NumberUtils.formatSwapAmount(0.15045814096)).toBe('0.150')
+  })
+
+  it('adds a plus only when asked and can hide the negative marker', () => {
+    expect(
+      NumberUtils.formatSwapAmount(0.15045814096, { showPositiveSign: true }),
+    ).toBe('+0.150')
+    expect(NumberUtils.formatSwapAmount(-1, { showNegativeSign: false })).toBe(
+      '0',
+    )
+    expect(NumberUtils.formatSwapAmount(-1)).toBe('<0')
+  })
+})
+
+describe('NumberUtils sign options on abbreviation', () => {
+  it('applies to abbreviateNumber and formatLargeNumber', () => {
+    expect(NumberUtils.abbreviateNumber(-1500, 2)).toBe('-1.5K')
+    expect(
+      NumberUtils.abbreviateNumber(-1500, 2, false, { showNegativeSign: false }),
+    ).toBe('1.5K')
+    expect(NumberUtils.formatLargeNumber(1500, { showPositiveSign: true })).toBe(
+      '+1.5K',
+    )
   })
 })

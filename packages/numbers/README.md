@@ -18,9 +18,18 @@ yarn add @rallycash/numbers
 
 ## NumberUtils
 
-`formatNumber` is the general formatter. The named methods below are presets on top of it, except `formatUsd`, which always abbreviates.
+`formatNumber` is the general formatter. The named formatters below are presets on top of it, except `formatUsdCompact`, `abbreviateNumber`, `formatLargeNumber`, and `formatSwapAmount`.
+
+Two pairs that look alike:
+
+- `formatUsdBalance` is a cash balance. `$1,234.50` stays written out, and abbreviation starts at 10 million.
+- `formatUsdCompact` is a compact dollar headline. Abbreviation starts at one thousand, so the same amount is `$1.23K`.
+- `formatCryptoBalance` is a token balance. It uses grouping, two fraction digits, and subscript dust (`0.0₆123`).
+- `formatSwapAmount` is a swap size. It keeps three significant digits after leading zeros, with no commas and no subscripts (`0.0000150`).
 
 ### `formatNumber(value, options?)`
+
+Use when no preset fits and you need to set the fraction digits, subscript behavior, or abbreviation threshold yourself.
 
 ```ts
 formatNumber(
@@ -39,6 +48,8 @@ formatNumber(
 | `abbreviateLargeNumbers` | `true` |
 | `abbrMinSignificantDigits` | `3` |
 | `prefix` | `''` |
+| `showNegativeSign` | `true` |
+| `showPositiveSign` | `false` |
 
 `null`, `undefined`, and `NaN` return `''`. `0` returns `0.00` at the default fraction digits.
 
@@ -54,88 +65,159 @@ Dust smaller than `maxDecimals` places, but not small enough for a subscript, re
 
 This is the server formatter. The web copy abbreviated from 1 trillion, used 4 fraction digits below 10, and rendered that underflow case as `0.00`.
 
-### Presets
+### `formatCryptoBalance(value, options?)`
 
-Each preset calls `formatNumber` with fixed options. Pass `options` to override the preset. `formatUsd` does not. It always abbreviates through `abbreviateNumber`.
+Use when the value is a token balance already in human units, and a million tokens should still read as `1,000,000.00`.
 
-#### `formatCryptoBalance(value, options?)`
-
-Token amount. Same defaults as `formatNumber`, including subscripts for dust.
+Atomic units go through `formatBigInt` first.
 
 ```ts
+// equivalent to -> formatNumber(value)
+// Pass options to override.
 NumberUtils.formatCryptoBalance(1234.5) // "1,234.50"
 NumberUtils.formatCryptoBalance(0.0000001234) // "0.0₆123"
+NumberUtils.formatCryptoBalance(0.000015045814) // "0.000015"
 ```
 
-Atomic units go through `formatBigInt` or `BigIntUtils.toNumber` first. This method formats an already-human amount.
+### `formatUsdBalance(value, options?)`
 
-#### `formatUsdBalance(value, options?)`
+Use when the value is someone's cash balance, rewards, or fees, and `$1,234.50` should stay fully written.
 
-Cash balance. Replaces `formatCurrencyAmount`.
-
-Preset options: `minDecimals: 2`, `maxDecimals: 2`, `minSignificantDigits: 0`, `showExponents: false`.
-
-The `$` is applied here, with the sign in front. `0`, `null`, `undefined`, and `NaN` return `$0.00`. Amounts at or above 10 million still abbreviate, same as `formatNumber`.
+Replaces `formatCurrencyAmount`. The `$` is applied after formatting, with the sign in front. `showCurrencySymbol` defaults to `true`. `0`, `null`, `undefined`, and `NaN` return `$0.00`. Amounts at or above 10 million still abbreviate. There is no subscript for dust.
 
 ```ts
+// equivalent to -> formatNumber(value, { minDecimals: 2, maxDecimals: 2, minSignificantDigits: 0, showExponents: false })
+// Pass options to override. `$` is applied outside that call.
 NumberUtils.formatUsdBalance(1234.5) // "$1,234.50"
 NumberUtils.formatUsdBalance(-1.2) // "-$1.20"
 NumberUtils.formatUsdBalance(0) // "$0.00"
 NumberUtils.formatUsdBalance(12_345_678) // "$12.3M"
+NumberUtils.formatUsdBalance(1234.5, { showCurrencySymbol: false }) // "1,234.50"
+NumberUtils.formatUsdBalance(1.2, { showPositiveSign: true }) // "+$1.20"
 ```
 
-#### `formatPercentage(value, options?)`
+### `formatUsdCompact(value, options?)`
 
-Preset options: `minDecimals: 0`, `maxDecimals: 2`, `minSignificantDigits: 0`, `showExponents: false`.
+Use when the value is a dollar headline in a tight row: market cap, volume, liquidity, or trade size. Abbreviation starts at one thousand, not ten million.
 
-Does not append `%`.
+Not a `formatNumber` wrapper. It abbreviates with two fraction digits and keeps trailing zeros, then puts `$` in front. `showCurrencySymbol` defaults to `true`. `0`, `null`, `undefined`, and `NaN` return `$0.00`.
 
 ```ts
+NumberUtils.formatUsdCompact(1.5) // "$1.50"
+NumberUtils.formatUsdCompact(1234.5) // "$1.23K"
+NumberUtils.formatUsdCompact(-12_345_678) // "-$12.35M"
+NumberUtils.formatUsdCompact(null) // "$0.00"
+NumberUtils.formatUsdCompact(1234.5, { showCurrencySymbol: false }) // "1.23K"
+```
+
+### `formatPercentage(value, options?)`
+
+Use when the value is already a percent (`12.3` means 12.3%) and the caller will add `%` if the UI needs it.
+
+Does not append `%`. Dust collapses to `0` because subscripts are off.
+
+```ts
+// equivalent to -> formatNumber(value, { minDecimals: 0, maxDecimals: 2, minSignificantDigits: 0, showExponents: false })
+// Pass options to override.
 NumberUtils.formatPercentage(12.3) // "12.3"
 NumberUtils.formatPercentage(12.345) // "12.35"
 NumberUtils.formatPercentage(0.0000001234) // "0"
 ```
 
-#### `formatUsd(value)`
+### `formatInteger(value, options?)`
 
-Abbreviated USD. Not a `formatNumber` preset. Two fraction digits, trailing zeros kept, `$` in front.
+Use when the value is a count: transactions, holders, or points. The fraction is dropped.
 
-```ts
-NumberUtils.formatUsd(1.5) // "$1.50"
-NumberUtils.formatUsd(1234.5) // "$1.23K"
-NumberUtils.formatUsd(-12_345_678) // "-$12.35M"
-NumberUtils.formatUsd(null) // "$0.00"
-```
-
-`formatUsd(1234.5)` is `$1.23K`. `formatUsdBalance(1234.5)` is `$1,234.50`.
-
-#### `formatInteger(value, options?)`
-
-Whole numbers. Preset: `minDecimals: 0`, `maxDecimals: 0`, `minSignificantDigits: 0`, `showExponents: false`.
+Counts at or above 10 million still abbreviate.
 
 ```ts
+// equivalent to -> formatNumber(value, { minDecimals: 0, maxDecimals: 0, minSignificantDigits: 0, showExponents: false })
+// Pass options to override.
 NumberUtils.formatInteger(6737233.2323223) // "6,737,233"
+NumberUtils.formatInteger(12_345_678, { abbreviateLargeNumbers: false }) // "12,345,678"
 ```
 
-### Other NumberUtils methods
+### `formatTokenPrice(value)`
 
-| Method | Role |
-| --- | --- |
-| `formatTokenPrice(value)` | Alias of `formatNumber`. No extra preset. |
-| `formatBigInt(atomic, decimals, options?)` | Atomic `bigint`, integer string, or `DecimalLike` to a human string, then `formatNumber`. |
-| `abbreviateNumber(value, decimals = 2, preserveTrailingZeros = false)` | `K`/`M`/`B`/`T`/`P`/`E`. Negatives abbreviate. |
-| `formatLargeNumber(value)` | `abbreviateNumber(value, 2)`. |
-| `formatSwapAmount(value)` | Three significant digits after leading zeros. `0.000015045` becomes `0.0000150`. |
-| `expToString(value)` | Scientific notation to a plain decimal string. |
-| `computePercentile(sorted, percentile)` | Linear interpolation. Empty input returns `null`. |
+Use when the value is a token price in USD and it should follow the general formatter, including subscript dust and the 10 million abbreviation threshold. The caller adds `$`.
 
 ```ts
-NumberUtils.formatBigInt(1_500000n, 6) // "1.50"
-NumberUtils.formatSwapAmount(0.000015045814) // "0.0000150"
-NumberUtils.expToString(1e23) // "100000000000000000000000"
+// equivalent to -> formatNumber(value)
+// Pass options to override.
+NumberUtils.formatTokenPrice(1234.5) // "1,234.50"
+NumberUtils.formatTokenPrice(0.0000001234) // "0.0₆123"
 ```
 
-`formatBigInt` on a `DecimalLike` reads `toFixed(0)` and treats that as the atomic integer.
+### `formatBigInt(atomic, decimals, options?)`
+
+Use when the value is still in atomic units (`bigint`, integer string, or `DecimalLike`) and the result should look like `formatNumber`.
+
+`decimals` is the token scale. A `DecimalLike` is read with `toFixed(0)` and treated as the atomic integer.
+
+```ts
+// equivalent to -> formatNumber(humanAmount)
+// Pass options to override. `humanAmount` is the atomic value divided by 10 ** decimals.
+NumberUtils.formatBigInt(1_500000n, 6) // "1.50"
+NumberUtils.formatBigInt('1500000', 6) // "1.50"
+```
+
+### `abbreviateNumber(value, decimals = 2, preserveTrailingZeros = false)`
+
+Use when you want `K` / `M` / `B` / `T` / `P` / `E` and you are choosing the fraction digits yourself. Abbreviation starts at 1,000. This does not add `$` or grouping commas.
+
+`preserveTrailingZeros` keeps `1.50K` instead of `1.5K`. An exact tier uses that suffix. A coefficient that rounds to `1,000` promotes to the next suffix. Negatives keep the minus.
+
+```ts
+NumberUtils.abbreviateNumber(1_000_000, 2) // "1M"
+NumberUtils.abbreviateNumber(999_500, 0) // "1M"
+NumberUtils.abbreviateNumber(1500, 2) // "1.5K"
+NumberUtils.abbreviateNumber(1500, 2, true) // "1.50K"
+```
+
+### `formatLargeNumber(value)`
+
+Use when a stat such as market cap, liquidity, or volume should abbreviate from one thousand, with two fraction digits and trailing zeros removed. A `DecimalLike` is read with `toNumber()`. This does not add `$`.
+
+`formatLargeNumber(1500)` is `1.5K`. `formatUsdCompact(1500)` is `$1.50K`.
+
+```ts
+NumberUtils.formatLargeNumber(1500) // "1.5K"
+NumberUtils.formatLargeNumber(1_000_000) // "1M"
+```
+
+### `formatSwapAmount(value)`
+
+Use when the value is a swap input or output and the UI needs the first three significant digits, including a small amount that must not become a subscript or a rounded balance.
+
+No commas, no `$`, no abbreviation, and no `formatNumber` rounding. A negative returns `<0`. `0` returns `0`. Scientific notation is expanded before the split, so `1.5e-7` stays a decimal.
+
+```ts
+NumberUtils.formatSwapAmount(0.15045814096) // "0.150"
+NumberUtils.formatSwapAmount(0.000015045814) // "0.0000150"
+NumberUtils.formatSwapAmount(1.5e-7) // "0.00000015"
+NumberUtils.formatSwapAmount(1234.5) // "1234.5"
+```
+
+`formatCryptoBalance(0.000015045814)` is `0.000015`. `formatSwapAmount` keeps the third significant digit: `0.0000150`.
+
+### `expToString(value)`
+
+Use when a number or numeric string is in scientific notation and a later step needs the full plain decimal, not a display string. The minus stays on the outside, so `-1e-7` is `-0.0000001`.
+
+```ts
+NumberUtils.expToString(1e23) // "100000000000000000000000"
+NumberUtils.expToString(-1e-7) // "-0.0000001"
+```
+
+### `computePercentile(sorted, percentile)`
+
+Use when you already have an ascending list of numbers and need a linearly interpolated percentile. Empty input returns `null`. `50` on five sorted values is the middle value.
+
+```ts
+NumberUtils.computePercentile([10, 20, 30, 40, 50], 50) // 30
+NumberUtils.computePercentile([10, 20, 30, 40, 50], 95) // 48
+NumberUtils.computePercentile([], 50) // null
+```
 
 ## BigIntUtils
 
@@ -222,7 +304,7 @@ Prisma's `Decimal` and decimal.js both satisfy `DecimalLike`. Detection is struc
 | --- | --- |
 | `formatNumber` | `formatNumber` |
 | `formatCurrencyAmount` | `formatUsdBalance` (adds `$`, sign in front) |
-| `formatUSD` | `formatUsd` |
+| `formatUSD` | `formatUsdCompact` |
 | token balance via `formatNumber` | `formatCryptoBalance` |
 | `formatPercentage` | `formatPercentage` |
 | `formatInteger` | `formatInteger` |
