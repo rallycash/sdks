@@ -1,7 +1,8 @@
 {
   "name": "@rallycash/logger",
   "version": "0.1.0",
-  "private": true,
+  "description": "Structured console logger with optional Grafana Cloud OTLP",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",
@@ -12,9 +13,20 @@
       "default": "./dist/index.js"
     }
   },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
   "scripts": {
     "build": "../../node_modules/.bin/tsc -b --force",
     "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
     "test": "../../node_modules/.bin/vitest run --passWithNoTests"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

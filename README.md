@@ -8,6 +8,8 @@ Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycas
 - [`@rallycash/sendor`](packages/sendor/README.md) - Inject-on-init swap client. Quote, sign, send, and wait. Quoters include 0x (EVM and Solana), Jupiter, Relay, and Definitive Flash.
 - [`@rallycash/rpc`](packages/rpc/README.md) - Injected RPC URL fallback for one-shot calls. `withRpcFallback` tries an injected URL list in `sequential` mode (default) or `race`.
 - [`@rallycash/numbers`](packages/numbers/README.md) - Number formatting (`NumberUtils`) and fixed-point bigint conversion (`BigIntUtils`).
+- [`@rallycash/cache`](packages/cache/README.md) - Schema-typed cache (`SchemaCache`) over ordered `CacheTransport`s, plus process-local `InMemoryCacheTransport`.
+- `@rallycash/logger` - Structured console logger (`Logger`, `logger`) with optional Grafana Cloud OTLP (`GrafanaLogTransport`). `LoggerType` is the contract host apps inject.
 
 Each package takes config on construction and does not read `process.env`.
 
@@ -18,6 +20,8 @@ yarn add @rallycash/networks
 yarn add @rallycash/sendor
 yarn add @rallycash/rpc
 yarn add @rallycash/numbers
+yarn add @rallycash/cache
+yarn add @rallycash/logger
 ```
 
 ## Development
