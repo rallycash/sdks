@@ -18,13 +18,14 @@ import { mergeHooks } from './mergeHooks.js'
 import { getAmountsReceivedFromBlockReceipt } from './evm/getAmountFromTransferLogs.js'
 import { getBalanceChange } from './svm/getBalanceChange.js'
 import type { SvmRpcLike } from './svm/svmRpc.js'
+import { isEvmPreparedSignature } from './types.js'
 import type {
   ChainTransport,
   Eip712TypedData,
   EvmSwapResult,
-  EvmTxReceipt,
   ExecutedSwap,
   FailedResult,
+  PreparedTx,
   Quote,
   SwapConfirmation,
   QuoteRequest,
@@ -47,6 +48,23 @@ import type {
 
 function chainKey(vm: string, chainId: number): string {
   return `${vm}:${chainId}`
+}
+
+function signPrepared(wallet: WalletTransport, prepared: PreparedTx): Promise<SignedTx> {
+  if (wallet.vm === 'evm') {
+    if (prepared.vm !== 'evm' || isEvmPreparedSignature(prepared)) {
+      throw new SendorWalletMismatchError(
+        prepared.vm !== 'evm'
+          ? `evm wallet cannot sign ${prepared.vm} transaction`
+          : 'evm wallet cannot sign a typed-data signature as a transaction',
+      )
+    }
+    return wallet.signTransaction(prepared)
+  }
+  if (prepared.vm !== 'svm') {
+    throw new SendorWalletMismatchError(`svm wallet cannot sign ${prepared.vm} transaction`)
+  }
+  return wallet.signTransaction(prepared)
 }
 
 export class Sendor {
@@ -184,7 +202,8 @@ export class Sendor {
         throw new SendorNoWalletError()
       }
       wallet = selected
-      const signatureOrigin = quote.executeOrigin !== undefined
+      const signatureOrigin =
+        quote.executeOrigin !== undefined || quote.executeSvmOrigin !== undefined
       if (
         wallet.vm !== quote.originVm ||
         (!signatureOrigin && wallet.chainId !== quote.originChainId)
@@ -199,9 +218,17 @@ export class Sendor {
         )
       }
 
-      if (quote.executeOrigin) {
-        if (!wallet.signTypedData) {
-          throw new SendorConfigError('signature origin requires wallet.signTypedData')
+      if (quote.executeSvmOrigin) {
+        if (wallet.vm !== 'svm') {
+          throw new SendorWalletMismatchError(
+            `wallet ${wallet.vm}:${wallet.chainId} cannot sign a Solana origin`,
+          )
+        }
+      } else if (quote.executeOrigin) {
+        if (wallet.vm !== 'evm') {
+          throw new SendorWalletMismatchError(
+            `wallet ${wallet.vm}:${wallet.chainId} cannot sign an EVM origin`,
+          )
         }
         const sign = wallet.signTypedData.bind(wallet)
         signTypedData = async (typedData) => {
@@ -219,7 +246,7 @@ export class Sendor {
         }
         chain = registered
 
-        signed = await wallet.signTransaction(quote.prepared)
+        signed = await signPrepared(wallet, quote.prepared)
         if (signed.vm !== wallet.vm || signed.chainId !== wallet.chainId) {
           throw new SendorWalletMismatchError(
             `wallet ${wallet.vm}:${wallet.chainId} cannot sign ${signed.vm}:${signed.chainId}`,
@@ -246,11 +273,34 @@ export class Sendor {
 
     let hash: string
     try {
-      if (quote.executeOrigin) {
-        if (!signTypedData) {
-          throw new SendorConfigError('signature origin requires wallet.signTypedData')
+      if (quote.executeSvmOrigin) {
+        if (wallet.vm !== 'svm') {
+          throw new SendorWalletMismatchError(
+            `wallet ${wallet.vm}:${wallet.chainId} cannot sign a Solana origin`,
+          )
         }
-        const submitted = await quote.executeOrigin(signTypedData)
+        const signMessage = wallet.signMessage.bind(wallet)
+        const submitted = await quote.executeSvmOrigin({
+          signMessage: async (message) => {
+            const signature = await signMessage(message)
+            const at = Date.now()
+            signedAt = at
+            signedEmitted = true
+            await emitSwapEvent(hooks, { stage: 'signed', status: 'ok', at, quote })
+            return signature
+          },
+          signTransaction: (prepared) => wallet.signTransaction(prepared),
+        })
+        hash = submitted.hash
+      } else if (quote.executeOrigin) {
+        if (wallet.vm !== 'evm' || !signTypedData) {
+          throw new SendorWalletMismatchError(
+            `wallet ${wallet.vm}:${wallet.chainId} cannot sign an EVM origin`,
+          )
+        }
+        const submitted = await quote.executeOrigin(signTypedData, (prepared) =>
+          signPrepared(wallet, prepared),
+        )
         hash = submitted.hash
       } else {
         if (!chain || !signed) {
@@ -399,15 +449,25 @@ export class Sendor {
     quote: Quote
     hooks: SwapHooks
   }): Promise<SwapConfirmation> {
-    const txReceipt: EvmTxReceipt = {
-      chainType: 'evm',
-      hash,
-      chainId: quote.originChainId,
-      status: 'success',
-      blockNumber: 0n,
-      gasUsed: 0n,
-      logs: [],
-    }
+    const txReceipt: TxReceipt =
+      quote.originVm === 'svm'
+        ? {
+            chainType: 'svm',
+            signature: hash,
+            chainId: quote.originChainId,
+            slot: null,
+            confirmationStatus: 'confirmed',
+            transaction: null,
+          }
+        : {
+            chainType: 'evm',
+            hash,
+            chainId: quote.originChainId,
+            status: 'success',
+            blockNumber: 0n,
+            gasUsed: 0n,
+            logs: [],
+          }
     const confirmedAt = Date.now()
     await emitSwapEvent(hooks, {
       stage: 'confirmed',
@@ -455,10 +515,9 @@ export class Sendor {
         })
         return failed
       }
-      const filled =
-        quote.kind === 'same-chain'
-          ? successFromReceipt(quote, receipt, taker)
-          : await quote.waitForFill({ originHash: hash })
+      const filled = quote.waitForFill
+        ? await quote.waitForFill({ originHash: hash })
+        : successFromReceipt(quote, receipt, taker)
       if (filled.status === 'failed') {
         const error = classifySwapFailure(filled.error, filled.transactionId, quote.originVm)
         const failed = error === filled.error ? filled : { ...filled, error }

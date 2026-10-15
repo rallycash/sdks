@@ -1,5 +1,11 @@
 import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import { isEvmPreparedSignature, type PreparedTx, type SignedTx, type WalletTransport } from '../types.js'
+import {
+  isEvmPreparedSignature,
+  type Eip712TypedData,
+  type EvmSignedTx,
+  type EvmWalletTransport,
+  type PreparedTx,
+} from '../types.js'
 
 export type RemoteEvmSignTransaction = (tx: {
   to: string
@@ -8,11 +14,14 @@ export type RemoteEvmSignTransaction = (tx: {
   chainId: number
 }) => Promise<{ serialized: string }>
 
+export type RemoteEvmSignTypedData = (typedData: Eip712TypedData) => Promise<string>
+
 export function createRemoteEvmWalletTransport(input: {
   chainId: number
   address: string
   signTransaction: RemoteEvmSignTransaction
-}): WalletTransport {
+  signTypedData: RemoteEvmSignTypedData
+}): EvmWalletTransport {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createRemoteEvmWalletTransport requires a positive chainId')
   }
@@ -24,7 +33,7 @@ export function createRemoteEvmWalletTransport(input: {
     address: input.address,
     chainId: input.chainId,
     vm: 'evm',
-    async signTransaction(prepared: PreparedTx): Promise<SignedTx> {
+    async signTransaction(prepared: PreparedTx): Promise<EvmSignedTx> {
       if (prepared.vm !== 'evm' || isEvmPreparedSignature(prepared)) {
         throw new SendorWalletMismatchError(
           prepared.vm !== 'evm'
@@ -59,6 +68,13 @@ export function createRemoteEvmWalletTransport(input: {
         chainId: prepared.chainId,
         serialized: signed.serialized,
       }
+    },
+    async signTypedData(typedData) {
+      const signature = (await input.signTypedData(typedData)).trim()
+      if (!signature) {
+        throw new SendorConfigError('remote wallet signTypedData returned an empty signature')
+      }
+      return signature
     },
   }
 }

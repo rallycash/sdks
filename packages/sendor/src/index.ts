@@ -2,7 +2,10 @@ export { createEvmChainTransport } from './evm/createEvmChainTransport.js'
 export { createEvmWalletTransport } from './evm/createEvmWalletTransport.js'
 export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
 export { createRemoteEvmWalletTransport } from './evm/createRemoteEvmWalletTransport.js'
-export type { RemoteEvmSignTransaction } from './evm/createRemoteEvmWalletTransport.js'
+export type {
+  RemoteEvmSignTransaction,
+  RemoteEvmSignTypedData,
+} from './evm/createRemoteEvmWalletTransport.js'
 export {
   SendorConfigError,
   SendorError,
@@ -21,6 +24,8 @@ export {
   TransactionTimeout,
 } from './errors.js'
 export { MockQuoteTransport } from './mock/MockQuoteTransport.js'
+export { FlashQuoteTransport, FLASH_API_BASE_URL } from './quote/FlashQuoteTransport.js'
+export type { FlashQuoteTransportConfig } from './quote/FlashQuoteTransport.js'
 export { JupiterQuoteTransport, JUPITER_API_BASE_URL } from './quote/JupiterQuoteTransport.js'
 export type { JupiterQuoteTransportConfig } from './quote/JupiterQuoteTransport.js'
 export {
@@ -61,7 +66,7 @@ export { Sendor } from './Sendor.js'
 export { createSvmChainTransport } from './svm/createSvmChainTransport.js'
 export type { SvmRpcLike } from './svm/createSvmChainTransport.js'
 export { createSvmWalletTransport } from './svm/createSvmWalletTransport.js'
-export type { SvmSignTransaction } from './svm/createSvmWalletTransport.js'
+export type { SvmSignMessage, SvmSignTransaction } from './svm/createSvmWalletTransport.js'
 export { SOLANA_CHAIN_ID } from './svm/solanaChainId.js'
 export { isEvmPreparedSignature } from './types.js'
 export type {
@@ -75,6 +80,7 @@ export type {
   EvmSwapResult,
   EvmTransferLog,
   EvmTxReceipt,
+  EvmWalletTransport,
   ExecutedSwap,
   FailedResult,
   SwapConfirmation,
@@ -89,6 +95,7 @@ export type {
   SignedTx,
   SuccessResult,
   SvmCompilePending,
+  SvmWalletTransport,
   SvmPreparedTx,
   SvmSignedTx,
   SvmSwapResult,
@@ -105,4 +112,5 @@ export type {
   TxReceipt,
   Vm,
   WalletTransport,
+  WalletTransportFor,
 } from './types.js'

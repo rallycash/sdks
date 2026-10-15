@@ -217,7 +217,7 @@ describe('createEvmWalletTransport', () => {
     const wallet = createEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      walletClient: { signTransaction },
+      walletClient: { signTransaction, signTypedData: async () => '0xsig' },
     })
 
     const result = await wallet.signTransaction({
@@ -242,21 +242,33 @@ describe('createEvmWalletTransport', () => {
       walletClient: {
         account: { address: '0xaccount' },
         signTransaction: async () => '0x1',
+        signTypedData: async () => '0xsig',
       },
     })
     expect(wallet.address).toBe('0xaccount')
   })
 
-  it('rejects svm prepared transactions', async () => {
+  it('signs typed data through the injected wallet client', async () => {
+    const signTypedData = vi.fn(async () => ' 0xsig ')
     const wallet = createEvmWalletTransport({
       chainId: 8453,
       address: '0xfrom',
-      walletClient: { signTransaction: async () => '0x1' },
+      walletClient: { signTransaction: async () => '0x1', signTypedData },
     })
+    const typedData = {
+      domain: {
+        name: 'DefinitiveFlashAllowance',
+        version: '1',
+        chainId: 8453,
+        verifyingContract: '0x0000000000000000000000000000000000000001',
+      },
+      types: { FlashOrder: [{ name: 'salt', type: 'uint256' }] },
+      primaryType: 'FlashOrder',
+      message: { salt: '1' },
+    }
 
-    await expect(
-      wallet.signTransaction({ vm: 'svm', chainId: 8453, serialized: 'bytes' }),
-    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
+    await expect(wallet.signTypedData(typedData)).resolves.toBe('0xsig')
+    expect(signTypedData).toHaveBeenCalledWith(typedData)
   })
 })
 
@@ -267,6 +279,7 @@ describe('createRemoteEvmWalletTransport', () => {
       chainId: 8453,
       address: '0xfrom',
       signTransaction,
+      signTypedData: async () => '0xsig',
     })
 
     const result = await wallet.signTransaction({
@@ -292,6 +305,7 @@ describe('createRemoteEvmWalletTransport', () => {
         chainId: 8453,
         address: '  ',
         signTransaction: async () => ({ serialized: '0x1' }),
+        signTypedData: async () => '0xsig',
       }),
     ).toThrow(SendorConfigError)
 
@@ -299,6 +313,7 @@ describe('createRemoteEvmWalletTransport', () => {
       chainId: 8453,
       address: '0xfrom',
       signTransaction: async () => ({ serialized: '0x1' }),
+      signTypedData: async () => '0xsig',
     })
     await expect(
       wallet.signTransaction({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
