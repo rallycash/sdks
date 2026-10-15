@@ -1,5 +1,16 @@
 # sendor
 
+## 0.7.0
+
+### Minor Changes
+
+- 6a6c767: EVM wallets require `signTypedData` and Solana wallets require `signMessage`. Add `@rallycash/networks` for the shared product chain list.
+
+### Patch Changes
+
+- 2e18e3e: Add `FlashQuoteTransport` for same-chain Definitive Flash market swaps on EVM and Solana.
+- e9300c6: OKX EVM quotes send `approveAmount` with `approveTransaction`, which the swap API requires.
+
 ## 0.6.2
 
 ### Patch Changes

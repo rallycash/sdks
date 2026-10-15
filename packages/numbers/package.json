@@ -1,6 +1,6 @@
 {
   "name": "@rallycash/numbers",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Number formatting and fixed-point bigint conversion",
   "license": "MIT",
   "type": "module",
