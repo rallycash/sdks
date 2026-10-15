@@ -1,7 +1,12 @@
 import { coerceNumber, type DecimalLike, type NumberInput } from './decimal.js'
 import { formatUnits, parseUnits } from './units.js'
 
-export type FormatNumberOptions = {
+export type SignFormatOptions = {
+  showNegativeSign?: boolean
+  showPositiveSign?: boolean
+}
+
+export type FormatNumberOptions = SignFormatOptions & {
   showExponents?: boolean
   minSignificantDigits?: number
   maxDecimals?: number
@@ -10,6 +15,14 @@ export type FormatNumberOptions = {
   prefix?: string
   abbreviateLargeNumbers?: boolean
   abbrMinSignificantDigits?: number
+}
+
+export type FormatUsdOptions = SignFormatOptions & {
+  showCurrencySymbol?: boolean
+}
+
+export type FormatUsdBalanceOptions = FormatNumberOptions & {
+  showCurrencySymbol?: boolean
 }
 
 export type UsdInput = NumberInput | string
@@ -86,10 +99,25 @@ function toSubscript(text: string | number) {
   return result
 }
 
+function applyDisplaySign(
+  formatted: string,
+  signed: number,
+  options: SignFormatOptions | undefined,
+): string {
+  if (!formatted) return formatted
+  const showNegativeSign = options?.showNegativeSign !== false
+  const showPositiveSign = options?.showPositiveSign === true
+  const unsigned = formatted.startsWith('-') ? formatted.slice(1) : formatted
+  if (signed < 0 && showNegativeSign && formatted.startsWith('-')) return formatted
+  if (signed > 0 && showPositiveSign) return `+${unsigned}`
+  return unsigned
+}
+
 const abbreviateNumber = (
   num: number,
   decimals = 2,
   preserveTrailingZeros = false,
+  options?: SignFormatOptions,
 ) => {
   const lookup = [
     { value: 1, symbol: '' },
@@ -105,7 +133,9 @@ const abbreviateNumber = (
   const formatFixed = (fixed: string) =>
     preserveTrailingZeros ? fixed : fixed.replace(rx, '$1')
 
-  if (!Number.isFinite(num)) return formatFixed(num.toFixed(decimals))
+  if (!Number.isFinite(num)) {
+    return applyDisplaySign(formatFixed(num.toFixed(decimals)), num, options)
+  }
 
   const absNum = Math.abs(num)
   let tier = 0
@@ -132,10 +162,10 @@ const abbreviateNumber = (
   if (Math.abs(rendered.rounded) >= 1000 && tier < lookup.length - 1) {
     rendered = renderTier(tier + 1)
   }
-  return rendered.text
+  return applyDisplaySign(rendered.text, num, options)
 }
 
-const formatNumber = (
+const renderFormatNumber = (
   value: NumberInput,
   {
     showExponents = true,
@@ -256,6 +286,16 @@ const formatNumber = (
   )}`
 }
 
+const formatNumber = (
+  value: NumberInput,
+  options: FormatNumberOptions = {},
+) => {
+  const formatted = renderFormatNumber(value, options)
+  const numeric = coerceNumber(value)
+  if (numeric == null || !Number.isFinite(numeric)) return formatted
+  return applyDisplaySign(formatted, numeric, options)
+}
+
 const USD_BALANCE_PRESET: FormatNumberOptions = {
   minDecimals: 2,
   maxDecimals: 2,
@@ -296,20 +336,50 @@ function coerceUsd(value: UsdInput): number | null | undefined {
 function formatSignedUsd(
   value: UsdInput,
   formatAbs: (absolute: number) => string,
+  options?: FormatUsdOptions,
 ): string {
+  const showCurrencySymbol = options?.showCurrencySymbol !== false
+  const symbol = showCurrencySymbol ? '$' : ''
   const numeric = coerceUsd(value)
-  if (numeric == null || !Number.isFinite(numeric) || numeric === 0)
-    return '$0.00'
+  if (numeric == null || !Number.isFinite(numeric) || numeric === 0) {
+    return `${symbol}0.00`
+  }
   const body = formatAbs(Math.abs(numeric))
-  return numeric < 0 ? `-$${body}` : `$${body}`
+  if (numeric < 0 && options?.showNegativeSign !== false) return `-${symbol}${body}`
+  if (numeric > 0 && options?.showPositiveSign === true) return `+${symbol}${body}`
+  return `${symbol}${body}`
 }
 
-const formatUsd = (value: UsdInput) =>
-  formatSignedUsd(value, (absolute) => abbreviateNumber(absolute, 2, true))
+function absoluteUsdFormatOptions(
+  options: FormatUsdBalanceOptions | undefined,
+): FormatNumberOptions | undefined {
+  if (options === undefined) return undefined
+  return {
+    ...options,
+    showNegativeSign: true,
+    showPositiveSign: false,
+  }
+}
 
-const formatUsdBalance = (value: UsdInput, options?: FormatNumberOptions) =>
-  formatSignedUsd(value, (absolute) =>
-    formatNumber(absolute, mergePreset(USD_BALANCE_PRESET, options)),
+const formatUsdCompact = (value: UsdInput, options?: FormatUsdOptions) =>
+  formatSignedUsd(
+    value,
+    (absolute) => abbreviateNumber(absolute, 2, true),
+    options,
+  )
+
+const formatUsdBalance = (
+  value: UsdInput,
+  options?: FormatUsdBalanceOptions,
+) =>
+  formatSignedUsd(
+    value,
+    (absolute) =>
+      formatNumber(
+        absolute,
+        mergePreset(USD_BALANCE_PRESET, absoluteUsdFormatOptions(options)),
+      ),
+    options,
   )
 
 const formatCryptoBalance = (
@@ -323,7 +393,8 @@ const formatPercentage = (value: NumberInput, options?: FormatNumberOptions) =>
 const formatInteger = (value: NumberInput, options?: FormatNumberOptions) =>
   formatNumber(value, mergePreset(INTEGER_PRESET, options))
 
-const formatTokenPrice = (price: NumberInput) => formatNumber(price)
+const formatTokenPrice = (price: NumberInput, options?: FormatNumberOptions) =>
+  formatNumber(price, options)
 
 const formatBigInt = (
   input: bigint | string | DecimalLike,
@@ -341,27 +412,37 @@ const formatBigInt = (
   return formatNumber(Number(formatUnits(atomic, decimals)), formatOptions)
 }
 
-const formatLargeNumber = (value: number | DecimalLike) => {
+const formatLargeNumber = (
+  value: number | DecimalLike,
+  options?: SignFormatOptions,
+) => {
   const numeric = typeof value === 'number' ? value : value.toNumber()
-  return abbreviateNumber(numeric, 2)
+  return abbreviateNumber(numeric, 2, false, options)
 }
 
-const formatSwapAmount = (value: number | string): string => {
+const formatSwapAmount = (
+  value: number | string,
+  options?: SignFormatOptions,
+): string => {
   const number = typeof value === 'string' ? Number.parseFloat(value) : value
 
   if (!number || number === 0) return '0'
-  if (number < 0) return '<0'
+  if (number < 0) return options?.showNegativeSign === false ? '0' : '<0'
 
   const [integerPart, decimalPart = ''] = expToString(number).split('.')
 
-  if (!decimalPart) return integerPart ?? '0'
+  let formatted: string
+  if (!decimalPart) {
+    formatted = integerPart ?? '0'
+  } else {
+    const leadingZeroLength = (decimalPart.match(/^0+/) || [''])[0].length
+    const significantDigits = decimalPart.replace(/^0+/, '').substring(0, 3)
+    formatted = significantDigits
+      ? `${integerPart}.${'0'.repeat(leadingZeroLength)}${significantDigits}`
+      : '0'
+  }
 
-  const leadingZeroLength = (decimalPart.match(/^0+/) || [''])[0].length
-  const significantDigits = decimalPart.replace(/^0+/, '').substring(0, 3)
-
-  if (!significantDigits) return '0'
-
-  return `${integerPart}.${'0'.repeat(leadingZeroLength)}${significantDigits}`
+  return applyDisplaySign(formatted, number, options)
 }
 
 function computePercentile(
@@ -386,7 +467,7 @@ export const NumberUtils = {
   formatCryptoBalance,
   formatUsdBalance,
   formatPercentage,
-  formatUsd,
+  formatUsdCompact,
   formatInteger,
   formatTokenPrice,
   formatBigInt,
