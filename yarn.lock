@@ -654,6 +654,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@rallycash/numbers@workspace:packages/numbers":
+  version: 0.0.0-use.local
+  resolution: "@rallycash/numbers@workspace:packages/numbers"
+  languageName: unknown
+  linkType: soft
+
 "@rallycash/rpc@workspace:*, @rallycash/rpc@workspace:packages/rpc":
   version: 0.0.0-use.local
   resolution: "@rallycash/rpc@workspace:packages/rpc"

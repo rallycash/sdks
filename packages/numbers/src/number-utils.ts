@@ -1,0 +1,393 @@
+import { coerceNumber, type DecimalLike, type NumberInput } from './decimal.js'
+import { formatUnits, parseUnits } from './units.js'
+
+export type FormatNumberOptions = {
+  showExponents?: boolean
+  minSignificantDigits?: number
+  maxDecimals?: number
+  minDecimals?: number
+  abbrThreshold?: number
+  prefix?: string
+  abbreviateLargeNumbers?: boolean
+  abbrMinSignificantDigits?: number
+}
+
+export type UsdInput = NumberInput | string
+
+export const expToString = (value: string | number): string => {
+  const expString = value.toString()
+
+  const [maybeNumber, exponent] = expString.split('e')
+  const number = maybeNumber ?? '0'
+
+  if (!exponent) return number
+  const decimalPosition = number.indexOf('.')
+
+  const removedDecimalNumber = number.replace('.', '')
+
+  const actualDecimalPosition =
+    decimalPosition === -1 ? number.length : decimalPosition
+  const decimalMovement = actualDecimalPosition + parseInt(exponent, 10)
+
+  const additionaltrailingZeros = Math.max(
+    decimalMovement - removedDecimalNumber.length,
+    0,
+  )
+
+  const additionalLeadingZeros =
+    actualDecimalPosition + parseInt(exponent, 10) < 0
+      ? Math.abs(decimalMovement)
+      : 0
+
+  const numberArr = Array(additionalLeadingZeros)
+    .fill('0')
+    .concat(removedDecimalNumber.split(''))
+    .concat(Array(additionaltrailingZeros).fill('0'))
+
+  const newDecimalPosition = Math.max(decimalMovement, 0)
+
+  if (newDecimalPosition < numberArr.length) {
+    const decimalInsertion = newDecimalPosition === 0 ? '0.' : '.'
+    numberArr.splice(newDecimalPosition, 0, decimalInsertion)
+  }
+
+  return numberArr.join('')
+}
+
+function getMagnitude(n: number) {
+  if (n === 0) return 0
+  return Math.floor(Math.log10(Math.abs(n)))
+}
+
+function toSubscript(text: string | number) {
+  const subscriptMap: Record<string, string> = {
+    '0': '₀',
+    '1': '₁',
+    '2': '₂',
+    '3': '₃',
+    '4': '₄',
+    '5': '₅',
+    '6': '₆',
+    '7': '₇',
+    '8': '₈',
+    '9': '₉',
+  }
+
+  let result = ''
+  for (const char of expToString(text)) {
+    result += subscriptMap[char] || char
+  }
+  return result
+}
+
+const abbreviateNumber = (
+  num: number,
+  decimals = 2,
+  preserveTrailingZeros = false,
+) => {
+  const lookup = [
+    { value: 1, symbol: '' },
+    { value: 1e3, symbol: 'K' },
+    { value: 1e6, symbol: 'M' },
+    { value: 1e9, symbol: 'B' },
+    { value: 1e12, symbol: 'T' },
+    { value: 1e15, symbol: 'P' },
+    { value: 1e18, symbol: 'E' },
+  ]
+
+  const rx = /\.0+$|(\.[0-9]*[1-9])0+$/
+  const absNum = Math.abs(num)
+  const item = lookup
+    .slice()
+    .reverse()
+    .find((entry) => {
+      if (num === Infinity) return false
+      return absNum > entry.value
+    })
+
+  if (item) {
+    const formattedNumber = Number(
+      (num / item.value).toFixed(decimals) || 0,
+    ).toLocaleString('en-us', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })
+
+    const finalNumber = preserveTrailingZeros
+      ? formattedNumber
+      : formattedNumber.replace(rx, '$1')
+    return finalNumber + item.symbol
+  }
+
+  const fixed = num.toFixed(decimals)
+  return preserveTrailingZeros ? fixed : fixed.replace(rx, '$1')
+}
+
+const formatNumber = (
+  value: NumberInput,
+  {
+    showExponents = true,
+    minSignificantDigits = 4,
+    maxDecimals: maxDecimalsParam,
+    minDecimals: minDecimalsParam,
+    abbrThreshold = 1e7,
+    abbreviateLargeNumbers = true,
+    abbrMinSignificantDigits = 3,
+    prefix = '',
+  }: FormatNumberOptions = {},
+) => {
+  let minDecimals: number
+  let maxDecimals: number
+
+  if (maxDecimalsParam == null && minDecimalsParam != null) {
+    minDecimals = minDecimalsParam
+    maxDecimals = Math.max(6, minDecimalsParam)
+  } else if (minDecimalsParam == null && maxDecimalsParam != null) {
+    maxDecimals = maxDecimalsParam
+    minDecimals = Math.min(2, maxDecimalsParam)
+  } else if (maxDecimalsParam != null && minDecimalsParam != null) {
+    maxDecimals = maxDecimalsParam
+    minDecimals = Math.min(maxDecimalsParam, minDecimalsParam)
+  } else {
+    maxDecimals = 6
+    minDecimals = 2
+  }
+
+  const num = coerceNumber(value)
+
+  if (num === 0) {
+    const zeros = '0'.repeat(minDecimals)
+    return `0${zeros ? `.${zeros}` : ''}`
+  }
+  if (!num) return ''
+  const absNumber = Math.abs(num)
+
+  const magnitude = getMagnitude(num)
+
+  if (magnitude <= -Math.abs(maxDecimals) && minSignificantDigits) {
+    if (!showExponents) {
+      const numberToRound =
+        Math.abs(num) * 10 ** (Math.abs(magnitude) + minSignificantDigits - 1)
+
+      const fullNumber = expToString(
+        Math.round(numberToRound) /
+          10 ** (Math.abs(magnitude) + minSignificantDigits - 1),
+      )
+
+      return `${prefix}${fullNumber}`
+    }
+    const unsignedEndPart = Math.abs(num) / 10 ** magnitude
+
+    const formattedEndPart = Number(
+      unsignedEndPart.toFixed(minSignificantDigits - 1),
+    )
+      .toLocaleString('en-us', {
+        minimumFractionDigits: minDecimals,
+        maximumFractionDigits: Math.max(
+          0,
+          Math.min(20, Math.max(minSignificantDigits - 2, minDecimals)),
+        ),
+      })
+      .replace(/\./g, '')
+
+    const sign = num < 0 ? '-' : ''
+
+    return `${sign}${prefix}0.0${toSubscript(Math.abs(magnitude) - 1)}${formattedEndPart}`
+  }
+
+  const smallestDisplayableNumber = 1 / 10 ** maxDecimals
+
+  if (absNumber < smallestDisplayableNumber) {
+    const zeros = '0'.repeat(minDecimals)
+    return `0${zeros ? `.${zeros}` : ''}`
+  }
+
+  if (absNumber >= abbrThreshold) {
+    const numbersBeforeDecimal = (magnitude + 1) % 3 || 3
+    return `${prefix}${abbreviateNumber(
+      num,
+      Math.max(abbrMinSignificantDigits - numbersBeforeDecimal, 0),
+    )}`
+  }
+
+  if (absNumber < 1) {
+    const clampedMaxDecimals = Math.max(0, Math.min(20, maxDecimals))
+    return `${prefix}${Number(num.toFixed(maxDecimals)).toLocaleString(
+      'en-us',
+      {
+        minimumFractionDigits: minDecimals,
+        maximumFractionDigits: clampedMaxDecimals,
+      },
+    )}`
+  }
+
+  if (absNumber >= 1 && absNumber < 10000) {
+    const clampedMaxDecimals = Math.max(0, Math.min(20, maxDecimals))
+    return `${prefix}${Number(
+      num.toFixed(Math.min(maxDecimals, 2)),
+    ).toLocaleString('en-us', {
+      minimumFractionDigits: minDecimals,
+      maximumFractionDigits: clampedMaxDecimals,
+    })}`
+  }
+
+  if (absNumber <= 10_000_000 || !abbreviateLargeNumbers) {
+    const rounded = maxDecimals === 0 ? Math.round(num) : num
+    const clampedMaxDecimals = Math.max(0, Math.min(20, maxDecimals))
+
+    return `${prefix}${Number(rounded.toFixed(maxDecimals)).toLocaleString(
+      'en-us',
+      {
+        minimumFractionDigits: minDecimals,
+        maximumFractionDigits: clampedMaxDecimals,
+      },
+    )}`
+  }
+
+  const numbersBeforeDecimal = (magnitude + 1) % 3 || 3
+  return `${prefix}${abbreviateNumber(
+    num,
+    Math.max(abbrMinSignificantDigits - numbersBeforeDecimal, 0),
+  )}`
+}
+
+const USD_BALANCE_PRESET: FormatNumberOptions = {
+  minDecimals: 2,
+  maxDecimals: 2,
+  minSignificantDigits: 0,
+  showExponents: false,
+}
+
+const PERCENTAGE_PRESET: FormatNumberOptions = {
+  minDecimals: 0,
+  maxDecimals: 2,
+  minSignificantDigits: 0,
+  showExponents: false,
+}
+
+const INTEGER_PRESET: FormatNumberOptions = {
+  minDecimals: 0,
+  maxDecimals: 0,
+  minSignificantDigits: 0,
+  showExponents: false,
+}
+
+function mergePreset(
+  preset: FormatNumberOptions,
+  options: FormatNumberOptions | undefined,
+): FormatNumberOptions {
+  if (options === undefined) return preset
+  return { ...preset, ...options }
+}
+
+function coerceUsd(value: UsdInput): number | null | undefined {
+  if (typeof value === 'string') {
+    const parsed = Number.parseFloat(value)
+    return Number.isNaN(parsed) ? undefined : parsed
+  }
+  return coerceNumber(value)
+}
+
+function formatSignedUsd(
+  value: UsdInput,
+  formatAbs: (absolute: number) => string,
+): string {
+  const numeric = coerceUsd(value)
+  if (numeric == null || !Number.isFinite(numeric) || numeric === 0)
+    return '$0.00'
+  const body = formatAbs(Math.abs(numeric))
+  return numeric < 0 ? `-$${body}` : `$${body}`
+}
+
+const formatUsd = (value: UsdInput) =>
+  formatSignedUsd(value, (absolute) => abbreviateNumber(absolute, 2, true))
+
+const formatUsdBalance = (value: UsdInput, options?: FormatNumberOptions) =>
+  formatSignedUsd(value, (absolute) =>
+    formatNumber(absolute, mergePreset(USD_BALANCE_PRESET, options)),
+  )
+
+const formatCryptoBalance = (
+  value: NumberInput,
+  options?: FormatNumberOptions,
+) => formatNumber(value, options)
+
+const formatPercentage = (value: NumberInput, options?: FormatNumberOptions) =>
+  formatNumber(value, mergePreset(PERCENTAGE_PRESET, options))
+
+const formatInteger = (value: NumberInput, options?: FormatNumberOptions) =>
+  formatNumber(value, mergePreset(INTEGER_PRESET, options))
+
+const formatTokenPrice = (price: NumberInput) => formatNumber(price)
+
+const formatBigInt = (
+  input: bigint | string | DecimalLike,
+  decimals: number,
+  formatOptions?: FormatNumberOptions,
+) => {
+  let atomic: bigint
+  if (typeof input === 'bigint') {
+    atomic = input
+  } else if (typeof input === 'string') {
+    atomic = BigInt(input)
+  } else {
+    atomic = parseUnits(input.toFixed(0), 0)
+  }
+  return formatNumber(Number(formatUnits(atomic, decimals)), formatOptions)
+}
+
+const formatLargeNumber = (value: number | DecimalLike) => {
+  const numeric = typeof value === 'number' ? value : value.toNumber()
+  return abbreviateNumber(numeric, 2)
+}
+
+const formatSwapAmount = (value: number | string): string => {
+  const number = typeof value === 'string' ? Number.parseFloat(value) : value
+
+  if (!number || number === 0) return '0'
+  if (number < 0) return '<0'
+
+  const [integerPart, decimalPart = ''] = number.toString().split('.')
+
+  if (!decimalPart) return integerPart ?? '0'
+
+  const leadingZeroLength = (decimalPart.match(/^0+/) || [''])[0].length
+  const significantDigits = decimalPart.replace(/^0+/, '').substring(0, 3)
+
+  if (!significantDigits) return '0'
+
+  return `${integerPart}.${'0'.repeat(leadingZeroLength)}${significantDigits}`
+}
+
+function computePercentile(
+  sorted: number[],
+  percentile: number,
+): number | null {
+  if (sorted.length === 0) return null
+
+  const index = (percentile / 100) * (sorted.length - 1)
+  const lower = Math.floor(index)
+  const upper = Math.ceil(index)
+
+  if (lower === upper) return sorted[lower] ?? null
+
+  const lowerValue = sorted[lower] ?? 0
+  const upperValue = sorted[upper] ?? lowerValue
+  return lowerValue + (upperValue - lowerValue) * (index - lower)
+}
+
+export const NumberUtils = {
+  formatNumber,
+  formatCryptoBalance,
+  formatUsdBalance,
+  formatPercentage,
+  formatUsd,
+  formatInteger,
+  formatTokenPrice,
+  formatBigInt,
+  abbreviateNumber,
+  formatLargeNumber,
+  formatSwapAmount,
+  expToString,
+  computePercentile,
+}
