@@ -248,14 +248,32 @@ export type ChainTransport = {
   readTokenBalance?(input: TokenBalanceRead): Promise<bigint>
 }
 
-export type WalletTransport = {
+type WalletTransportBase<V extends Vm> = {
   address: string
   chainId: number
-  vm: Vm
-  signTransaction(prepared: PreparedTx): Promise<SignedTx>
-  signTypedData?(typedData: Eip712TypedData): Promise<string>
-  signMessage?(message: Uint8Array): Promise<Uint8Array>
+  vm: V
 }
+
+type WalletSignFor<V extends Vm> = V extends 'evm'
+  ? {
+      signTransaction(prepared: EvmPreparedTx): Promise<EvmSignedTx>
+      signTypedData(typedData: Eip712TypedData): Promise<string>
+    }
+  : V extends 'svm'
+    ? {
+        signTransaction(prepared: SvmPreparedTx): Promise<SvmSignedTx>
+        signMessage(message: Uint8Array): Promise<Uint8Array>
+      }
+    : never
+
+/** EVM wallets must sign typed data. Solana wallets must sign messages. */
+export type WalletTransportFor<V extends Vm> = V extends unknown
+  ? WalletTransportBase<V> & WalletSignFor<V>
+  : never
+
+export type EvmWalletTransport = WalletTransportFor<'evm'>
+export type SvmWalletTransport = WalletTransportFor<'svm'>
+export type WalletTransport = WalletTransportFor<Vm>
 
 export type SwapStage =
   | 'requested'

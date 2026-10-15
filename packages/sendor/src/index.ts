@@ -2,7 +2,10 @@ export { createEvmChainTransport } from './evm/createEvmChainTransport.js'
 export { createEvmWalletTransport } from './evm/createEvmWalletTransport.js'
 export type { EvmWalletClientLike } from './evm/createEvmWalletTransport.js'
 export { createRemoteEvmWalletTransport } from './evm/createRemoteEvmWalletTransport.js'
-export type { RemoteEvmSignTransaction } from './evm/createRemoteEvmWalletTransport.js'
+export type {
+  RemoteEvmSignTransaction,
+  RemoteEvmSignTypedData,
+} from './evm/createRemoteEvmWalletTransport.js'
 export {
   SendorConfigError,
   SendorError,
@@ -77,6 +80,7 @@ export type {
   EvmSwapResult,
   EvmTransferLog,
   EvmTxReceipt,
+  EvmWalletTransport,
   ExecutedSwap,
   FailedResult,
   SwapConfirmation,
@@ -91,6 +95,7 @@ export type {
   SignedTx,
   SuccessResult,
   SvmCompilePending,
+  SvmWalletTransport,
   SvmPreparedTx,
   SvmSignedTx,
   SvmSwapResult,
@@ -107,4 +112,5 @@ export type {
   TxReceipt,
   Vm,
   WalletTransport,
+  WalletTransportFor,
 } from './types.js'

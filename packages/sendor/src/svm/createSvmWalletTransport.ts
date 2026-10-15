@@ -1,7 +1,7 @@
 import { isAddress } from '@solana/kit'
 import { isEvmAddress } from '../address.js'
 import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import type { PreparedTx, SignedTx, WalletTransport } from '../types.js'
+import type { SvmPreparedTx, SvmSignedTx, SvmWalletTransport } from '../types.js'
 
 export type SvmSignTransaction = (tx: {
   serialized: string
@@ -24,8 +24,8 @@ export function createSvmWalletTransport(input: {
   chainId: number
   address: string
   signTransaction: SvmSignTransaction
-  signMessage?: SvmSignMessage
-}): WalletTransport {
+  signMessage: SvmSignMessage
+}): SvmWalletTransport {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createSvmWalletTransport requires a positive chainId')
   }
@@ -40,12 +40,7 @@ export function createSvmWalletTransport(input: {
     address: input.address,
     chainId: input.chainId,
     vm: 'svm',
-    async signTransaction(prepared: PreparedTx): Promise<SignedTx> {
-      if (prepared.vm !== 'svm') {
-        throw new SendorWalletMismatchError(
-          `svm wallet cannot sign ${prepared.vm} transaction`,
-        )
-      }
+    async signTransaction(prepared: SvmPreparedTx): Promise<SvmSignedTx> {
       if (prepared.chainId !== input.chainId) {
         throw new SendorWalletMismatchError(
           `prepared chain ${prepared.chainId} does not match wallet chain ${input.chainId}`,
@@ -65,8 +60,6 @@ export function createSvmWalletTransport(input: {
         serialized: signed.serialized,
       }
     },
-    ...(input.signMessage
-      ? { signMessage: signMessageOrThrow(input.signMessage) }
-      : {}),
+    signMessage: signMessageOrThrow(input.signMessage),
   }
 }

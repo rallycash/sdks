@@ -648,6 +648,12 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rallycash/networks@workspace:packages/networks":
+  version: 0.0.0-use.local
+  resolution: "@rallycash/networks@workspace:packages/networks"
+  languageName: unknown
+  linkType: soft
+
 "@rallycash/rpc@workspace:*, @rallycash/rpc@workspace:packages/rpc":
   version: 0.0.0-use.local
   resolution: "@rallycash/rpc@workspace:packages/rpc"

@@ -28,7 +28,7 @@ import type {
   SwapEvent,
   SwapResult,
   TokenRef,
-  WalletTransport,
+  EvmWalletTransport,
 } from './types.js'
 
 const srcDir = dirname(fileURLToPath(import.meta.url))
@@ -90,13 +90,16 @@ function mockChain(chainId = 8453): ChainTransport {
   }
 }
 
-function mockWallet(chainId = 8453): WalletTransport {
+function mockWallet(chainId = 8453): EvmWalletTransport {
   return {
     address: '0xwallet',
     chainId,
     vm: 'evm',
     async signTransaction(prepared) {
       return { vm: 'evm', chainId: prepared.chainId, serialized: '0xsigned' }
+    },
+    async signTypedData() {
+      return '0xsig'
     },
   }
 }
@@ -503,8 +506,7 @@ describe('Sendor.send', () => {
 
   it('executes a signature origin with the caller EVM wallet', async () => {
     const signTypedData = vi.fn(async () => '0xsig')
-    const executeOrigin = vi.fn(async (sign: WalletTransport['signTypedData']) => {
-      if (!sign) throw new Error('missing signTypedData')
+    const executeOrigin = vi.fn(async (sign: EvmWalletTransport['signTypedData']) => {
       await sign({
         domain: {
           name: 'HyperliquidSignTransaction',

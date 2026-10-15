@@ -236,7 +236,7 @@ const signed = await wallet.signTransaction({
 }
 ```
 
-`address` falls back to `walletClient.account.address` when omitted.
+`address` falls back to `walletClient.account.address` when omitted. `signTypedData` is required. An EVM wallet is `EvmWalletTransport`.
 
 ## `createRemoteEvmWalletTransport`
 
@@ -252,6 +252,7 @@ const wallet = createRemoteEvmWalletTransport({
     const serialized = await hostSign({ to, data, value, chainId })
     return { serialized }
   },
+  signTypedData: async (typedData) => hostSignTypedData(typedData),
 })
 
 const signed = await wallet.signTransaction({
@@ -262,7 +263,7 @@ const signed = await wallet.signTransaction({
 })
 ```
 
-Same `EvmSignedTx` as `createEvmWalletTransport`: `{ vm: "evm", chainId, serialized }`.
+Same `EvmSignedTx` as `createEvmWalletTransport`: `{ vm: "evm", chainId, serialized }`. `signTypedData` is required.
 
 ## `createSvmChainTransport`
 
@@ -344,7 +345,7 @@ const signed = await wallet.signTransaction({
 })
 ```
 
-`signMessage` is optional. Flash Solana orders need it: the wallet Ed25519-signs the order message and returns the 64-byte signature.
+`signMessage` is required. A Solana wallet is `SvmWalletTransport`. Flash orders Ed25519-sign the order message and return the 64-byte signature.
 
 `signTransaction` returns `SvmSignedTx`:
 

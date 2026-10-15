@@ -14,6 +14,8 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "paths": {
+      "@rallycash/networks": ["./packages/networks/src/index.ts"],
+      "@rallycash/networks/*": ["./packages/networks/src/*"],
       "@rallycash/rpc": ["./packages/rpc/src/index.ts"],
       "@rallycash/rpc/*": ["./packages/rpc/src/*"],
       "@rallycash/sendor": ["./packages/sendor/src/index.ts"],

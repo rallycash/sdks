@@ -121,6 +121,7 @@ describe('createSvmWalletTransport', () => {
         chainId: SOLANA_CHAIN_ID,
         address: '0x1111111111111111111111111111111111111111',
         signTransaction: async () => ({ serialized: 'sig' }),
+        signMessage: async () => new Uint8Array([1]),
       }),
     ).toThrow(SendorConfigError)
   })
@@ -131,6 +132,7 @@ describe('createSvmWalletTransport', () => {
       chainId: SOLANA_CHAIN_ID,
       address: walletAddress,
       signTransaction,
+      signMessage: async () => new Uint8Array([1]),
     })
     const result = await wallet.signTransaction({
       vm: 'svm',
@@ -157,6 +159,7 @@ describe('svm sign and waitForSwapResult', () => {
       chainId: SOLANA_CHAIN_ID,
       address: walletAddress,
       signTransaction,
+      signMessage: async () => new Uint8Array([1]),
     })
     const stub = rpcFixture({
       sendTransaction: (encoded, config) => ({
