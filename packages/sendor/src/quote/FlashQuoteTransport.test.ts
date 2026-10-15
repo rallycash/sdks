@@ -1,4 +1,4 @@
-import { getBase58Decoder } from '@solana/kit'
+import { getBase58Decoder, getBase64Decoder } from '@solana/kit'
 import { describe, expect, it } from 'vitest'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
@@ -519,6 +519,88 @@ describe('FlashQuoteTransport', () => {
       `${FLASH_API_BASE_URL}/order`,
     ])
     expect(calls[1]?.body).toEqual({ signedSetupTx: 'unsigned-setup-signed' })
+  })
+
+  it('confirms a pending Solana setup on the injected RPC before the order', async () => {
+    const signedSetup = getBase64Decoder().decode(Uint8Array.of(1, ...new Uint8Array(64).fill(7)))
+    const { calls, quoter } = transport(
+      (call) => {
+        if (call.url.endsWith('/quote')) {
+          return {
+            quoteId: 'q_sol',
+            to: { amount: '1' },
+            setupTxs: ['unsigned-setup'],
+            svm: { orderMessage: 'DFS|m=mint|t=1|h=abc', nonce: '1', deadline: '2' },
+          }
+        }
+        if (call.url.endsWith('/setup-transaction')) return { status: 'pending' }
+        const body = call.body as { method?: string }
+        if (body.method === 'getSignatureStatuses') {
+          return { result: { value: [{ confirmationStatus: 'confirmed', err: null }] } }
+        }
+        return { orderId: 'ord_1' }
+      },
+      { solanaRpcUrl },
+    )
+    const quote = await quoter.quote(solanaRequest())
+    if (!quote.executeSvmOrigin) throw new Error('missing executeSvmOrigin')
+    await quote.executeSvmOrigin({
+      signMessage: async () => new Uint8Array(64).fill(2),
+      signTransaction: async () => ({
+        vm: 'svm',
+        chainId: SOLANA_CHAIN_ID,
+        serialized: signedSetup,
+      }),
+    })
+    expect(calls.map((call) => (call.body as { method?: string } | undefined)?.method ?? call.url)).toEqual([
+      `${FLASH_API_BASE_URL}/quote`,
+      `${FLASH_API_BASE_URL}/setup-transaction`,
+      'getSignatureStatuses',
+      `${FLASH_API_BASE_URL}/order`,
+    ])
+  })
+
+  it('requires solanaRpcUrl when a prebuilt setup is still pending', async () => {
+    const { quoter } = transport((call) => {
+      if (call.url.endsWith('/quote')) {
+        return {
+          quoteId: 'q_sol',
+          to: { amount: '1' },
+          setupTxs: ['unsigned-setup'],
+          svm: { orderMessage: 'DFS|m=mint|t=1|h=abc', nonce: '1', deadline: '2' },
+        }
+      }
+      return { status: 'pending' }
+    })
+    const quote = await quoter.quote(solanaRequest())
+    if (!quote.executeSvmOrigin) throw new Error('missing executeSvmOrigin')
+    await expect(
+      quote.executeSvmOrigin({
+        signMessage: async () => new Uint8Array(64),
+        signTransaction: async () => ({ vm: 'svm', chainId: SOLANA_CHAIN_ID, serialized: 'signed' }),
+      }),
+    ).rejects.toThrow(/pending Solana setup/)
+  })
+
+  it('rejects a filled order whose received amount cannot be parsed', async () => {
+    const { quoter } = transport((call) => {
+      if (call.url.endsWith('/quote')) {
+        return {
+          quoteId: 'q_1',
+          to: { amount: '1' },
+          evm: { approveTx: null, permitTypedData: '', orderTypedData },
+        }
+      }
+      return {
+        order: { status: 'ORDER_STATUS_FILLED', filled: { contraAmount: '1.5000000000000000001' } },
+        fills: [],
+      }
+    })
+    const quote = await quoter.quote(evmRequest())
+    if (!quote.waitForFill) throw new Error('missing waitForFill')
+    await expect(quote.waitForFill({ originHash: 'ord_1' })).rejects.toThrow(
+      /fill amount could not be parsed/,
+    )
   })
 
   it('rejects an unsupported chain', async () => {

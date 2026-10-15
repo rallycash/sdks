@@ -176,9 +176,12 @@ export class FlashQuoteTransport implements QuoteTransport {
     })) as FlashQuoteBody
 
     const quoteId = stringField(body.quoteId)
+    if (!quoteId) {
+      throw new SendorTransportError(this.id, 'Flash quote is missing quoteId')
+    }
     const amountOut = decimalToRaw(body.to?.amount, request.tokenOut.decimals)
-    if (!quoteId || amountOut == null) {
-      throw new SendorTransportError(this.id, 'Flash quote is missing quoteId or output amount')
+    if (amountOut == null) {
+      throw new SendorTransportError(this.id, 'Flash quote output amount could not be parsed')
     }
 
     const quote: SameChainQuote = svm
@@ -390,6 +393,11 @@ export class FlashQuoteTransport implements QuoteTransport {
       const signed = await this.signSolana(setupTx, request, signTransaction)
       const posted = await this.postSetup(signed)
       if (posted === 'pending') {
+        if (!this.solanaRpcUrl) {
+          throw new SendorConfigError(
+            'FlashQuoteTransport requires solanaRpcUrl to confirm a pending Solana setup transaction',
+          )
+        }
         await this.waitForSolanaSignature(firstSignatureBase58(signed))
       }
     }
@@ -554,7 +562,10 @@ function filledResult(
 ): SwapResult {
   const amountText =
     contraAmount ?? fills.map((fill) => fill.contraAmount).find((amount) => amount && amount !== '0')
-  const amountOut = decimalToRaw(amountText, input.decimals) ?? input.quote.expectedAmountOut
+  const amountOut = decimalToRaw(amountText, input.decimals)
+  if (amountOut == null) {
+    throw new SendorTransportError('flash', 'Flash fill amount could not be parsed')
+  }
   const transactionId =
     fills.map((fill) => fill.transactionId).find((id) => id && id.length > 0) ?? input.orderId
   const filledAt = Date.now()

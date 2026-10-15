@@ -475,7 +475,7 @@ const quote = await sendor.quote({
 
 Same-chain market swaps through Definitive Flash (`POST /quote`, then `POST /order`). EVM orders sign EIP-712 typed data. Solana orders Ed25519-sign `svm.orderMessage`. `waitForFill` polls `GET /orders/{orderId}` until the order is filled and reads the received amount from `filled.contraAmount`.
 
-`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions also needs `solanaRpcUrl`: those instructions are compiled, signed by the funder, and broadcast before the order. Solana `setupTxs` are signed and posted to `POST /setup-transaction` instead of compiling those instructions again.
+`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions also needs `solanaRpcUrl`: those instructions are compiled, signed by the funder, and broadcast before the order. Solana `setupTxs` are signed and posted to `POST /setup-transaction`. A `pending` setup is confirmed on `solanaRpcUrl` before the order is submitted.
 
 When `allowance` is set, approve that spender for `amount` before `send`. Native EVM gas is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`; the wrap transaction is signed and submitted inside `executeOrigin`. Native SOL is the system address `11111111111111111111111111111111`, quoted as wSOL with `svmUseNativeSOL`. The wSOL mint alone spends an existing wSOL balance.
 
