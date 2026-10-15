@@ -189,7 +189,13 @@ type QuoteBase = {
   timings?: SwapTimings
   executeOrigin?: (
     signTypedData: (typedData: Eip712TypedData) => Promise<string>,
+    signTransaction?: (prepared: PreparedTx) => Promise<SignedTx>,
   ) => Promise<{ hash: string }>
+  executeSvmOrigin?: (input: {
+    signMessage: (message: Uint8Array) => Promise<Uint8Array>
+    signTransaction: (prepared: SvmPreparedTx) => Promise<SignedTx>
+  }) => Promise<{ hash: string }>
+  waitForFill?: (input: { originHash: string }) => Promise<SwapResult>
 }
 
 export type SameChainQuote = QuoteBase & {
@@ -248,6 +254,7 @@ export type WalletTransport = {
   vm: Vm
   signTransaction(prepared: PreparedTx): Promise<SignedTx>
   signTypedData?(typedData: Eip712TypedData): Promise<string>
+  signMessage?(message: Uint8Array): Promise<Uint8Array>
 }
 
 export type SwapStage =

@@ -10,6 +10,7 @@ Wallets only sign. Chains send. `Sendor` quotes, calls `signTransaction`, calls 
 
 ```ts
 import {
+  FlashQuoteTransport,
   JupiterQuoteTransport,
   RelayQuoteTransport,
   Sendor,
@@ -33,6 +34,7 @@ const sendor = new Sendor({
   ],
   quoters: [
     new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
+    new FlashQuoteTransport({ apiKey: flashApiKey, solanaRpcUrl }),
     new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
     new RelayQuoteTransport({ apiKey: relayApiKey }),
     new UniswapQuoteTransport({ paths, publicClient }),
@@ -332,6 +334,7 @@ const wallet = createSvmWalletTransport({
     const signed = await hostSign(serialized, chainId)
     return { serialized: signed }
   },
+  signMessage: async (message) => hostSignMessage(message),
 })
 
 const signed = await wallet.signTransaction({
@@ -340,6 +343,8 @@ const signed = await wallet.signTransaction({
   serialized: "AQID...",
 })
 ```
+
+`signMessage` is optional. Flash Solana orders need it: the wallet Ed25519-signs the order message and returns the 64-byte signature.
 
 `signTransaction` returns `SvmSignedTx`:
 
@@ -462,6 +467,49 @@ const quote = await sendor.quote({
   originChainId: 792703809
   originVm: "svm"
   prepared: { vm: "svm"; chainId: 792703809; serialized: string }
+}
+```
+
+## `FlashQuoteTransport`
+
+Same-chain market swaps through Definitive Flash (`POST /quote`, then `POST /order`). EVM orders sign EIP-712 typed data. Solana orders Ed25519-sign `svm.orderMessage`. `waitForFill` polls `GET /orders/{orderId}` until the order is filled and reads the received amount from `filled.contraAmount`.
+
+`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions also needs `solanaRpcUrl`: those instructions are compiled, signed by the funder, and broadcast before the order. Solana `setupTxs` are signed and posted to `POST /setup-transaction` instead of compiling those instructions again.
+
+When `allowance` is set, approve that spender for `amount` before `send`. Native EVM gas is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`; the wrap transaction is signed and submitted inside `executeOrigin`. Native SOL is the system address `11111111111111111111111111111111`, quoted as wSOL with `svmUseNativeSOL`. The wSOL mint alone spends an existing wSOL balance.
+
+```ts
+import { FlashQuoteTransport, SOLANA_CHAIN_ID } from "@rallycash/sendor"
+
+const quoter = new FlashQuoteTransport({
+  apiKey: flashApiKey,
+  solanaRpcUrl,
+  slippageBps: 50,
+})
+
+const quote = await sendor.quote({
+  tokenIn: { chainId: 8453, address: usdc, decimals: 6 },
+  tokenOut: { chainId: 8453, address: weth, decimals: 18 },
+  amountIn: 1_000_000n,
+  taker: "0xfrom",
+})
+```
+
+```ts
+{
+  kind: "same-chain"
+  source: "flash"
+  tokenIn: TokenRef
+  tokenOut: TokenRef
+  amountIn: bigint
+  expectedAmountOut: bigint
+  originChainId: number
+  originVm: "evm" | "svm"
+  allowance: { spender: string; amount: bigint } | null
+  prepared:
+    | { vm: "evm"; chainId: number; to: string; data?: string; value?: bigint }
+    | { vm: "svm"; chainId: number; serialized: string }
+  waitForFill: (input: { originHash: string }) => Promise<SwapResult>
 }
 ```
 

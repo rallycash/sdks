@@ -8,10 +8,23 @@ export type SvmSignTransaction = (tx: {
   chainId: number
 }) => Promise<{ serialized: string }>
 
+export type SvmSignMessage = (message: Uint8Array) => Promise<Uint8Array>
+
+function signMessageOrThrow(signMessage: SvmSignMessage): SvmSignMessage {
+  return async (message) => {
+    const signature = await signMessage(message)
+    if (signature.length === 0) {
+      throw new SendorConfigError('svm wallet signMessage returned an empty signature')
+    }
+    return signature
+  }
+}
+
 export function createSvmWalletTransport(input: {
   chainId: number
   address: string
   signTransaction: SvmSignTransaction
+  signMessage?: SvmSignMessage
 }): WalletTransport {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createSvmWalletTransport requires a positive chainId')
@@ -52,5 +65,8 @@ export function createSvmWalletTransport(input: {
         serialized: signed.serialized,
       }
     },
+    ...(input.signMessage
+      ? { signMessage: signMessageOrThrow(input.signMessage) }
+      : {}),
   }
 }
