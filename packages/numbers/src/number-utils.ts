@@ -15,8 +15,14 @@ export type FormatNumberOptions = {
 export type UsdInput = NumberInput | string
 
 export const expToString = (value: string | number): string => {
-  const expString = value.toString()
+  const raw = value.toString()
+  const negative = raw.startsWith('-')
+  const expanded = expandUnsignedExponent(negative ? raw.slice(1) : raw)
+  if (!negative || expanded === '0') return expanded
+  return `-${expanded}`
+}
 
+const expandUnsignedExponent = (expString: string): string => {
   const [maybeNumber, exponent] = expString.split('e')
   const number = maybeNumber ?? '0'
 
@@ -96,31 +102,37 @@ const abbreviateNumber = (
   ]
 
   const rx = /\.0+$|(\.[0-9]*[1-9])0+$/
-  const absNum = Math.abs(num)
-  const item = lookup
-    .slice()
-    .reverse()
-    .find((entry) => {
-      if (num === Infinity) return false
-      return absNum > entry.value
-    })
+  const formatFixed = (fixed: string) =>
+    preserveTrailingZeros ? fixed : fixed.replace(rx, '$1')
 
-  if (item) {
-    const formattedNumber = Number(
-      (num / item.value).toFixed(decimals) || 0,
-    ).toLocaleString('en-us', {
+  if (!Number.isFinite(num)) return formatFixed(num.toFixed(decimals))
+
+  const absNum = Math.abs(num)
+  let tier = 0
+  for (let i = lookup.length - 1; i >= 0; i--) {
+    const entry = lookup[i]
+    if (entry && absNum >= entry.value) {
+      tier = i
+      break
+    }
+  }
+
+  const renderTier = (index: number) => {
+    const entry = lookup[index]
+    if (!entry) return { text: formatFixed(num.toFixed(decimals)), rounded: num }
+    const rounded = Number((num / entry.value).toFixed(decimals) || 0)
+    const formattedNumber = rounded.toLocaleString('en-us', {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
     })
-
-    const finalNumber = preserveTrailingZeros
-      ? formattedNumber
-      : formattedNumber.replace(rx, '$1')
-    return finalNumber + item.symbol
+    return { text: formatFixed(formattedNumber) + entry.symbol, rounded }
   }
 
-  const fixed = num.toFixed(decimals)
-  return preserveTrailingZeros ? fixed : fixed.replace(rx, '$1')
+  let rendered = renderTier(tier)
+  if (Math.abs(rendered.rounded) >= 1000 && tier < lookup.length - 1) {
+    rendered = renderTier(tier + 1)
+  }
+  return rendered.text
 }
 
 const formatNumber = (
@@ -174,7 +186,8 @@ const formatNumber = (
           10 ** (Math.abs(magnitude) + minSignificantDigits - 1),
       )
 
-      return `${prefix}${fullNumber}`
+      const sign = num < 0 ? '-' : ''
+      return `${sign}${prefix}${fullNumber}`
     }
     const unsignedEndPart = Math.abs(num) / 10 ** magnitude
 
@@ -202,7 +215,7 @@ const formatNumber = (
     return `0${zeros ? `.${zeros}` : ''}`
   }
 
-  if (absNumber >= abbrThreshold) {
+  if (abbreviateLargeNumbers && absNumber >= abbrThreshold) {
     const numbersBeforeDecimal = (magnitude + 1) % 3 || 3
     return `${prefix}${abbreviateNumber(
       num,
@@ -231,23 +244,15 @@ const formatNumber = (
     })}`
   }
 
-  if (absNumber <= 10_000_000 || !abbreviateLargeNumbers) {
-    const rounded = maxDecimals === 0 ? Math.round(num) : num
-    const clampedMaxDecimals = Math.max(0, Math.min(20, maxDecimals))
+  const rounded = maxDecimals === 0 ? Math.round(num) : num
+  const clampedMaxDecimals = Math.max(0, Math.min(20, maxDecimals))
 
-    return `${prefix}${Number(rounded.toFixed(maxDecimals)).toLocaleString(
-      'en-us',
-      {
-        minimumFractionDigits: minDecimals,
-        maximumFractionDigits: clampedMaxDecimals,
-      },
-    )}`
-  }
-
-  const numbersBeforeDecimal = (magnitude + 1) % 3 || 3
-  return `${prefix}${abbreviateNumber(
-    num,
-    Math.max(abbrMinSignificantDigits - numbersBeforeDecimal, 0),
+  return `${prefix}${Number(rounded.toFixed(maxDecimals)).toLocaleString(
+    'en-us',
+    {
+      minimumFractionDigits: minDecimals,
+      maximumFractionDigits: clampedMaxDecimals,
+    },
   )}`
 }
 
@@ -347,7 +352,7 @@ const formatSwapAmount = (value: number | string): string => {
   if (!number || number === 0) return '0'
   if (number < 0) return '<0'
 
-  const [integerPart, decimalPart = ''] = number.toString().split('.')
+  const [integerPart, decimalPart = ''] = expToString(number).split('.')
 
   if (!decimalPart) return integerPart ?? '0'
 

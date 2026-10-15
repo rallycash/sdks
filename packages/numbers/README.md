@@ -50,7 +50,7 @@ NumberUtils.formatNumber(0.0000001234) // "0.0₆123"
 NumberUtils.formatNumber(null) // ""
 ```
 
-Dust smaller than `maxDecimals` places, but not small enough for a subscript, renders as `0` plus `minDecimals` zeros. Values from 1 up to 10,000 use at most 2 fraction digits. Abbreviation starts at 10 million (`K`, `M`, `B`, `T`, `P`, `E`).
+Dust smaller than `maxDecimals` places, but not small enough for a subscript, renders as `0` plus `minDecimals` zeros. Values from 1 up to 10,000 use at most 2 fraction digits. Abbreviation starts at `abbrThreshold` when `abbreviateLargeNumbers` is true (10 million by default): `K`, `M`, `B`, `T`, `P`, `E`. An exact tier such as `1,000,000` uses that suffix, and a coefficient that rounds to `1,000` promotes to the next one.
 
 This is the server formatter. The web copy abbreviated from 1 trillion, used 4 fraction digits below 10, and rendered that underflow case as `0.00`.
 

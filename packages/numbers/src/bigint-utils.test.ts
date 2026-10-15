@@ -9,6 +9,7 @@ describe('BigIntUtils.toBigInt', () => {
 
   it('expands scientific notation before parsing', () => {
     expect(BigIntUtils.toBigInt(1e-7, 18)).toBe(100_000_000_000n)
+    expect(BigIntUtils.toBigInt(-1e-7, 18)).toBe(-100_000_000_000n)
   })
 
   it('leaves a bigint untouched', () => {
@@ -32,6 +33,10 @@ describe('BigIntUtils.multiplyByNumber', () => {
   it('scales a float multiplier at 18 decimals by default', () => {
     expect(BigIntUtils.multiplyByNumber(1000n, 1.5)).toBe(1500n)
     expect(BigIntUtils.multiplyByNumber(1000n, 0.5)).toBe(500n)
+  })
+
+  it('returns 0 when the multiplier is 0', () => {
+    expect(BigIntUtils.multiplyByNumber(1000n, 0)).toBe(0n)
   })
 })
 
@@ -149,6 +154,7 @@ describe('BigIntUtils.splitWithVariance', () => {
     const rng = makeSeq([1.0, 1.0, 1.0, 1.0])
     const buckets = BigIntUtils.splitWithVariance(100n, 5, 0.5, rng)
     for (const bucket of buckets) expect(bucket).toBeGreaterThanOrEqual(0n)
+    expect(buckets.reduce((sum, bucket) => sum + bucket, 0n)).toBe(100n)
   })
 
   it('throws when count is <= 0', () => {

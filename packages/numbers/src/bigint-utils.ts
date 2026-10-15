@@ -25,6 +25,7 @@ const multiplyByNumber = (
   multiplier: number,
   scale = DEFAULT_FLOAT_SCALE,
 ) => {
+  if (!Number.isFinite(multiplier) || multiplier === 0) return 0n
   const factor = 10 ** scale
   const numerator =
     multiplier < 1 ? 1n * BigInt(factor) : toBigInt(multiplier * factor)
@@ -112,9 +113,9 @@ const splitEvenly = (amount: bigint, count: number): bigint[] => {
  *
  * - Returns `splitEvenly` when `variance <= 0`, `count === 1`, or `amount === 0n`.
  * - The last bucket's variance is emergent (it absorbs the complement of
- *   the first N-1 jitters). For reasonable counts and variance values
- *   (≤ 50%) it stays close to the base in expectation but the hard bound
- *   isn't guaranteed. Callers that need a strict per-bucket cap should
+ *   the first N-1 jitters). If those buckets already sum past `amount`,
+ *   the excess is taken back from them so the total stays exact and no
+ *   bucket goes negative. Callers that need a strict per-bucket cap should
  *   compose with `clampToCaps`.
  *
  * Guarantees (same as splitEvenly):
@@ -148,7 +149,16 @@ const splitWithVariance = (
     assigned += nonNegative
   }
 
-  const remaining = amount - assigned
+  let remaining = amount - assigned
+  if (remaining < 0n) {
+    for (let i = buckets.length - 1; i >= 0 && remaining < 0n; i--) {
+      const bucket = buckets[i] ?? 0n
+      const deficit = -remaining
+      const take = bucket < deficit ? bucket : deficit
+      buckets[i] = bucket - take
+      remaining += take
+    }
+  }
   buckets.push(remaining < 0n ? 0n : remaining)
   return buckets
 }

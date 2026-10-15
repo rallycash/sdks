@@ -32,6 +32,28 @@ describe('NumberUtils.formatNumber', () => {
   it('returns an empty string for null', () => {
     expect(NumberUtils.formatNumber(null)).toBe('')
   })
+
+  it('keeps the sign on a tiny number when exponents are off', () => {
+    expect(
+      NumberUtils.formatNumber(-0.0000001234, { showExponents: false }),
+    ).toBe('-0.0000001234')
+  })
+
+  it('honors abbreviation options', () => {
+    expect(
+      NumberUtils.formatNumber(1_000_000_000, { abbrThreshold: 1e12 }),
+    ).toBe('1,000,000,000.00')
+    expect(
+      NumberUtils.formatNumber(1_000_000_000, { abbreviateLargeNumbers: false }),
+    ).toBe('1,000,000,000.00')
+  })
+})
+
+describe('NumberUtils.abbreviateNumber', () => {
+  it('uses the suffix of an exact tier and promotes a rounded 1000', () => {
+    expect(NumberUtils.abbreviateNumber(1_000_000, 2)).toBe('1M')
+    expect(NumberUtils.abbreviateNumber(999_500, 0)).toBe('1M')
+  })
 })
 
 describe('NumberUtils presets', () => {
@@ -74,6 +96,7 @@ describe('NumberUtils.formatBigInt', () => {
 describe('NumberUtils.expToString', () => {
   it('expands scientific notation', () => {
     expect(NumberUtils.expToString(1e23)).toBe('100000000000000000000000')
+    expect(NumberUtils.expToString(-1e-7)).toBe('-0.0000001')
     expect(NumberUtils.expToString('1e23')).toBe('100000000000000000000000')
     expect(NumberUtils.expToString('100000000000000000000000')).toBe(
       '100000000000000000000000',
@@ -96,6 +119,7 @@ describe('NumberUtils.computePercentile', () => {
 describe('NumberUtils.formatSwapAmount', () => {
   it('keeps three digits after leading zeros', () => {
     expect(NumberUtils.formatSwapAmount(0.000015045814)).toBe('0.0000150')
+    expect(NumberUtils.formatSwapAmount(1.5e-7)).toBe('0.00000015')
     expect(NumberUtils.formatSwapAmount(0.15045814096)).toBe('0.150')
   })
 })
