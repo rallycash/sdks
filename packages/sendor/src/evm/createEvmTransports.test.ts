@@ -1,16 +1,18 @@
-import { withRpcFallback, type RpcProvider } from '@rallycash/rpc'
+import { type RpcProvider, withRpcFallback } from '@rallycash/rpc'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SendorConfigError, SendorWalletMismatchError, TransactionTimeout } from '../errors.js'
+import { SendorConfigError, TransactionTimeout } from '../errors.js'
 import { createEvmChainTransport } from './createEvmChainTransport.js'
-import { createEvmWalletTransport } from './createEvmWalletTransport.js'
-import { createRemoteEvmWalletTransport } from './createRemoteEvmWalletTransport.js'
 
 vi.mock('@rallycash/rpc', () => ({
   withRpcFallback: vi.fn(),
 }))
 
 const rpcUrls = ['https://rpc-a.example', 'https://rpc-b.example']
-const provider: RpcProvider = { label: 'primary', rpcUrl: rpcUrls[0] ?? '', index: 0 }
+const provider: RpcProvider = {
+  label: 'primary',
+  rpcUrl: rpcUrls[0] ?? '',
+  index: 0,
+}
 
 function virtualClock() {
   let now = 0
@@ -50,7 +52,12 @@ describe('createEvmChainTransport', () => {
     })
     const chain = createEvmChainTransport({ chainId: 8453, rpcUrls })
 
-    const prepared = { vm: 'evm' as const, chainId: 8453, to: '0xto', data: '0x' }
+    const prepared = {
+      vm: 'evm' as const,
+      chainId: 8453,
+      to: '0xto',
+      data: '0x',
+    }
     const pending = await chain.prepareSend(prepared, {
       quote: {
         kind: 'same-chain',
@@ -65,11 +72,17 @@ describe('createEvmChainTransport', () => {
       },
       landing: {},
     })
-    const sent = await pending.submit({ vm: 'evm', chainId: 8453, serialized: '0x02' })
+    const sent = await pending.submit({
+      vm: 'evm',
+      chainId: 8453,
+      serialized: '0x02',
+    })
 
     expect(pending.prepared).toBe(prepared)
     expect(sent).toEqual({ hash: '0xhash', landing: null })
-    expect(sendRawTransaction).toHaveBeenCalledWith({ serializedTransaction: '0x02' })
+    expect(sendRawTransaction).toHaveBeenCalledWith({
+      serializedTransaction: '0x02',
+    })
   })
 
   it('waits through concurrent rpc fallback', async () => {
@@ -190,12 +203,14 @@ describe('createEvmChainTransport', () => {
       now: clock.now,
     })
 
-    const error = await chain.waitForTransaction('0xabc', { timeout: 500 }).then(
-      () => {
-        throw new Error('expected TransactionTimeout')
-      },
-      (thrown: unknown) => thrown,
-    )
+    const error = await chain
+      .waitForTransaction('0xabc', { timeout: 500 })
+      .then(
+        () => {
+          throw new Error('expected TransactionTimeout')
+        },
+        (thrown: unknown) => thrown,
+      )
 
     expect(TransactionTimeout.matchesError(error)).toBe(true)
     if (!TransactionTimeout.matchesError(error)) {
@@ -220,115 +235,5 @@ describe('createEvmChainTransport', () => {
         rpcUrls: ['  '],
       }),
     ).toThrow(SendorConfigError)
-  })
-})
-
-describe('createEvmWalletTransport', () => {
-  it('signs through the injected wallet client', async () => {
-    const signTransaction = vi.fn(async () => '0xsigned' as `0x${string}`)
-    const wallet = createEvmWalletTransport({
-      chainId: 8453,
-      address: '0xfrom',
-      walletClient: { signTransaction, signTypedData: async () => '0xsig' },
-    })
-
-    const result = await wallet.signTransaction({
-      vm: 'evm',
-      chainId: 8453,
-      to: '0xto',
-      data: '0xdead',
-      value: 1n,
-    })
-
-    expect(result).toEqual({ vm: 'evm', chainId: 8453, serialized: '0xsigned' })
-    expect(signTransaction).toHaveBeenCalledWith({
-      to: '0xto',
-      data: '0xdead',
-      value: 1n,
-    })
-  })
-
-  it('reads address from walletClient.account when omitted', () => {
-    const wallet = createEvmWalletTransport({
-      chainId: 1,
-      walletClient: {
-        account: { address: '0xaccount' },
-        signTransaction: async () => '0x1',
-        signTypedData: async () => '0xsig',
-      },
-    })
-    expect(wallet.address).toBe('0xaccount')
-  })
-
-  it('signs typed data through the injected wallet client', async () => {
-    const signTypedData = vi.fn(async () => ' 0xsig ')
-    const wallet = createEvmWalletTransport({
-      chainId: 8453,
-      address: '0xfrom',
-      walletClient: { signTransaction: async () => '0x1', signTypedData },
-    })
-    const typedData = {
-      domain: {
-        name: 'DefinitiveFlashAllowance',
-        version: '1',
-        chainId: 8453,
-        verifyingContract: '0x0000000000000000000000000000000000000001',
-      },
-      types: { FlashOrder: [{ name: 'salt', type: 'uint256' }] },
-      primaryType: 'FlashOrder',
-      message: { salt: '1' },
-    }
-
-    await expect(wallet.signTypedData(typedData)).resolves.toBe('0xsig')
-    expect(signTypedData).toHaveBeenCalledWith(typedData)
-  })
-})
-
-describe('createRemoteEvmWalletTransport', () => {
-  it('returns the signed transaction from the injected signer', async () => {
-    const signTransaction = vi.fn(async () => ({ serialized: '0xremote' }))
-    const wallet = createRemoteEvmWalletTransport({
-      chainId: 8453,
-      address: '0xfrom',
-      signTransaction,
-      signTypedData: async () => '0xsig',
-    })
-
-    const result = await wallet.signTransaction({
-      vm: 'evm',
-      chainId: 8453,
-      to: '0xto',
-      data: '0xdead',
-      value: 2n,
-    })
-
-    expect(result).toEqual({ vm: 'evm', chainId: 8453, serialized: '0xremote' })
-    expect(signTransaction).toHaveBeenCalledWith({
-      to: '0xto',
-      data: '0xdead',
-      value: 2n,
-      chainId: 8453,
-    })
-  })
-
-  it('rejects a chain mismatch and an empty address', async () => {
-    expect(() =>
-      createRemoteEvmWalletTransport({
-        chainId: 8453,
-        address: '  ',
-        signTransaction: async () => ({ serialized: '0x1' }),
-        signTypedData: async () => '0xsig',
-      }),
-    ).toThrow(SendorConfigError)
-
-    const wallet = createRemoteEvmWalletTransport({
-      chainId: 8453,
-      address: '0xfrom',
-      signTransaction: async () => ({ serialized: '0x1' }),
-      signTypedData: async () => '0xsig',
-    })
-    await expect(
-      wallet.signTransaction({ vm: 'evm', chainId: 1, to: '0xto', data: '0x' }),
-    ).rejects.toBeInstanceOf(SendorWalletMismatchError)
   })
 })

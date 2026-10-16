@@ -2,7 +2,7 @@
 
 Install with `yarn add @rallycash/sendor` (or `npm install @rallycash/sendor`).
 
-Class-based swap client. Inject quote, chain, and wallet transports. The library never reads `process.env`.
+Class-based swap client. Inject quote, chain, and wallet transports.
 
 Wallets only sign. Chains send. `Sendor` quotes, calls `signTransaction`, calls `sendTransaction`, then `waitForSwapResult`. Solana 0x compiles its versioned transaction with the RPC already on the registered SVM chain transport.
 
@@ -34,10 +34,10 @@ const sendor = new Sendor({
   ],
   quoters: [
     new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
-    new FlashQuoteTransport({ apiKey: flashApiKey, solanaRpcUrl }),
+    new FlashQuoteTransport({ apiKey: flashApiKey }),
     new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
     new RelayQuoteTransport({ apiKey: relayApiKey }),
-    new UniswapQuoteTransport({ paths, publicClient }),
+    new UniswapQuoteTransport({ paths }),
   ],
 })
 ```
@@ -206,15 +206,19 @@ const receipt = await chain.waitForTransaction(sent.hash, {
 
 ## `createEvmWalletTransport`
 
-The wallet signs. It does not submit.
+The wallet signs. It does not submit. The host adapts a viem wallet client, Privy, or a remote signer into the callbacks. Re-exported from `@rallycash/rpc`.
 
 ```ts
 import { createEvmWalletTransport } from "@rallycash/sendor"
 
 const wallet = createEvmWalletTransport({
   chainId: 8453,
-  walletClient,
   address: "0xfrom",
+  signTransaction: async ({ to, data, value, chainId }) => {
+    const serialized = await hostSign({ to, data, value, chainId })
+    return { serialized }
+  },
+  signTypedData: async (typedData) => hostSignTypedData(typedData),
 })
 
 const signed = await wallet.signTransaction({
@@ -236,34 +240,7 @@ const signed = await wallet.signTransaction({
 }
 ```
 
-`address` falls back to `walletClient.account.address` when omitted. `signTypedData` is required. An EVM wallet is `EvmWalletTransport`.
-
-## `createRemoteEvmWalletTransport`
-
-The host callback signs and returns the serialized transaction. It does not submit.
-
-```ts
-import { createRemoteEvmWalletTransport } from "@rallycash/sendor"
-
-const wallet = createRemoteEvmWalletTransport({
-  chainId: 8453,
-  address: "0xfrom",
-  signTransaction: async ({ to, data, value, chainId }) => {
-    const serialized = await hostSign({ to, data, value, chainId })
-    return { serialized }
-  },
-  signTypedData: async (typedData) => hostSignTypedData(typedData),
-})
-
-const signed = await wallet.signTransaction({
-  vm: "evm",
-  chainId: 8453,
-  to: "0xto",
-  data: "0x",
-})
-```
-
-Same `EvmSignedTx` as `createEvmWalletTransport`: `{ vm: "evm", chainId, serialized }`. `signTypedData` is required.
+The callback `signTransaction` returns `{ serialized }`. `signTypedData` is required. An EVM wallet is `EvmWalletTransport`.
 
 ## `createSvmChainTransport`
 
@@ -323,7 +300,7 @@ const sent = await chain.sendTransaction({
 
 ## `createSvmWalletTransport`
 
-The injected signer signs with `@solana/kit` (or any host signer) and returns the signed bytes. The host does not pass a submit function.
+The injected signer returns `{ serialized }`. The transport signs and does not submit. Re-exported from `@rallycash/rpc`. There is no wallet-client parameter.
 
 ```ts
 import { SOLANA_CHAIN_ID, createSvmWalletTransport } from "@rallycash/sendor"
@@ -359,7 +336,7 @@ const signed = await wallet.signTransaction({
 
 ## `UniswapQuoteTransport`
 
-Same-chain EVM quotes for injected Uniswap paths. Paths may be different pairs. `supports` is true when at least one path matches the request tokenIn, tokenOut, and chain. `quote` simulates only those paths and keeps the highest `expectedAmountOut`. This is not an aggregator HTTP API. `publicClient` is injected and runs the Universal Router simulation. Addresses live in `UNISWAP_CHAIN_CONTRACTS` (Base `8453`: Universal Router, Permit2, wrapped native). A chain missing from that map is not quoted.
+Same-chain EVM quotes for injected Uniswap paths. Paths may be different pairs. `supports` is true when at least one path matches the request tokenIn, tokenOut, and chain. `quote` simulates only those paths and keeps the highest `expectedAmountOut`. This is not an aggregator HTTP API. `Sendor` builds the viem client from the default wallet `rpcUrl` when that wallet is on the quote chain, otherwise from the first `rpcUrls` entry on the registered EVM chain transport. Addresses live in `UNISWAP_CHAIN_CONTRACTS` (Base `8453`: Universal Router, Permit2, wrapped native). A chain missing from that map is not quoted. Sendor throws `SendorNoChainError` when the default wallet has no `rpcUrl` for that chain and no EVM chain `rpcUrls` entry is registered.
 
 ```ts
 import { UniswapQuoteTransport, UNISWAP_CHAIN_CONTRACTS } from "@rallycash/sendor"
@@ -373,7 +350,6 @@ const quoter = new UniswapQuoteTransport({
       hops: [{ protocol: "UNIV3", tokenIn: usdc, tokenOut: weth, fee: 500 }],
     },
   ],
-  publicClient,
   slippageBps: 50,
 })
 
@@ -475,7 +451,7 @@ const quote = await sendor.quote({
 
 Same-chain market swaps through Definitive Flash (`POST /quote`, then `POST /order`). EVM orders sign EIP-712 typed data. Solana orders Ed25519-sign `svm.orderMessage`. `waitForFill` polls `GET /orders/{orderId}` until the order is filled and reads the received amount from `filled.contraAmount`.
 
-`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions also needs `solanaRpcUrl`: those instructions are compiled, signed by the funder, and broadcast before the order. Solana `setupTxs` are signed and posted to `POST /setup-transaction`. A `pending` setup is confirmed on `solanaRpcUrl` before the order is submitted.
+`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions uses the registered SVM chain transport. Blockhash and signature status go through `.rpc`. The setup transaction is signed and broadcast with `prepareSend` / `submit`. Solana `setupTxs` are signed and posted to `POST /setup-transaction`. A `pending` setup is confirmed on that chain `.rpc` before the order is submitted. There is no separate Solana RPC argument.
 
 When `allowance` is set, approve that spender for `amount` before `send`. Native EVM gas is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`; the wrap transaction is signed and submitted inside `executeOrigin`. Native SOL is the system address `11111111111111111111111111111111`, quoted as wSOL with `svmUseNativeSOL`. The wSOL mint alone spends an existing wSOL balance.
 
@@ -484,7 +460,6 @@ import { FlashQuoteTransport, SOLANA_CHAIN_ID } from "@rallycash/sendor"
 
 const quoter = new FlashQuoteTransport({
   apiKey: flashApiKey,
-  solanaRpcUrl,
   slippageBps: 50,
 })
 

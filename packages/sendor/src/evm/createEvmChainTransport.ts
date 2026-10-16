@@ -19,7 +19,7 @@ export function createEvmChainTransport(input: {
   rpcUrls: readonly string[]
   sleep?: (ms: number) => Promise<void>
   now?: () => number
-}): ChainTransport {
+}): ChainTransport & { rpcUrls: readonly string[] } {
   if (input.chainId <= 0) {
     throw new SendorConfigError('createEvmChainTransport requires a positive chainId')
   }
@@ -120,6 +120,7 @@ export function createEvmChainTransport(input: {
   return {
     chainId: input.chainId,
     vm: 'evm',
+    rpcUrls,
     async prepareSend(prepared) {
       return { prepared, submit: sendTransaction }
     },

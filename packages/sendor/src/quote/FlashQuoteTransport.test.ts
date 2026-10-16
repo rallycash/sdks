@@ -2,8 +2,18 @@ import { getBase58Decoder, getBase64Decoder } from '@solana/kit'
 import { describe, expect, it } from 'vitest'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import type { FetchLike } from '../http/jsonFetch.js'
+import { Sendor } from '../Sendor.js'
 import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
-import type { Eip712TypedData, QuoteRequest, SignedTx, TokenRef } from '../types.js'
+import type { SvmRpcLike } from '../svm/svmRpc.js'
+import type {
+  ChainTransport,
+  Eip712TypedData,
+  QuoteRequest,
+  SignedTx,
+  SvmPreparedTx,
+  SvmWalletTransport,
+  TokenRef,
+} from '../types.js'
 import { FLASH_API_BASE_URL, FlashQuoteTransport } from './FlashQuoteTransport.js'
 
 const evmUsdc: TokenRef = {
@@ -35,7 +45,6 @@ const solTaker = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 const spender = '0x5d00000873b6bf41539e6f5365b0ff7d3c368f78'
 const nativeEvm = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 const nativeSol = '11111111111111111111111111111111'
-const solanaRpcUrl = 'https://solana.example'
 
 const orderTypedData = JSON.stringify({
   domain: {
@@ -103,7 +112,7 @@ function solanaRequest(overrides?: Partial<QuoteRequest>): QuoteRequest {
   }
 }
 
-function transport(handler: (call: Call) => unknown, config?: { solanaRpcUrl?: string }) {
+function transport(handler: (call: Call) => unknown) {
   const calls: Call[] = []
   const fetchImpl: FetchLike = async (url, init) => {
     const call: Call = {
@@ -121,9 +130,32 @@ function transport(handler: (call: Call) => unknown, config?: { solanaRpcUrl?: s
       fetch: fetchImpl,
       sleep: async () => undefined,
       pollIntervalMs: 1,
-      ...(config?.solanaRpcUrl ? { solanaRpcUrl: config.solanaRpcUrl } : {}),
     }),
   }
+}
+
+function chainRpc(blockhash = solWsol.address): { rpc: SvmRpcLike; calls: string[] } {
+  const calls: string[] = []
+  const rpc: SvmRpcLike = {
+    getLatestBlockhash: () => ({
+      send: async () => {
+        calls.push('getLatestBlockhash')
+        return { value: { blockhash, lastValidBlockHeight: 1n } }
+      },
+    }),
+    getSignatureStatuses: () => ({
+      send: async () => {
+        calls.push('getSignatureStatuses')
+        return {
+          value: [{ slot: 1n, confirmationStatus: 'confirmed', err: null }],
+        }
+      },
+    }),
+    getTransaction: () => ({
+      send: async () => null,
+    }),
+  }
+  return { rpc, calls }
 }
 
 describe('FlashQuoteTransport', () => {
@@ -402,39 +434,30 @@ describe('FlashQuoteTransport', () => {
     })
   })
 
-  it('broadcasts Solana setup instructions through the injected RPC', async () => {
-    const { calls, quoter } = transport(
-      (call) => {
-        if (call.url.endsWith('/quote')) {
-          return {
-            quoteId: 'q_sol',
-            to: { amount: '1' },
-            svm: {
-              orderMessage: 'DFS|m=mint|t=1|h=abc',
-              nonce: '1',
-              deadline: '2',
-              delegateIx: {
-                programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
-                accounts: [{ pubkey: solTaker, isSigner: true, isWritable: true }],
-                data: getBase58Decoder().decode(Uint8Array.of(1)),
-              },
+  it('broadcasts Solana setup instructions through the SVM chain', async () => {
+    const { calls, quoter } = transport((call) => {
+      if (call.url.endsWith('/quote')) {
+        return {
+          quoteId: 'q_sol',
+          to: { amount: '1' },
+          svm: {
+            orderMessage: 'DFS|m=mint|t=1|h=abc',
+            nonce: '1',
+            deadline: '2',
+            delegateIx: {
+              programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+              accounts: [{ pubkey: solTaker, isSigner: true, isWritable: true }],
+              data: getBase58Decoder().decode(Uint8Array.of(1)),
             },
-          }
+          },
         }
-        const body = call.body as { method?: string }
-        if (body.method === 'getLatestBlockhash') {
-          return { result: { value: { blockhash: solWsol.address } } }
-        }
-        if (body.method === 'sendTransaction') return { result: 'setup-sig' }
-        if (body.method === 'getSignatureStatuses') {
-          return { result: { value: [{ confirmationStatus: 'confirmed', err: null }] } }
-        }
-        return { orderId: 'ord_1' }
-      },
-      { solanaRpcUrl },
-    )
+      }
+      return { orderId: 'ord_1' }
+    })
     const quote = await quoter.quote(solanaRequest())
     if (!quote.executeSvmOrigin) throw new Error('missing executeSvmOrigin')
+    const { rpc, calls: rpcCalls } = chainRpc()
+    const broadcasted: SvmPreparedTx[] = []
     await quote.executeSvmOrigin({
       signMessage: async () => new Uint8Array(64).fill(1),
       signTransaction: async (prepared) => ({
@@ -442,21 +465,23 @@ describe('FlashQuoteTransport', () => {
         chainId: prepared.chainId,
         serialized: 'signed-setup',
       }),
+      rpc,
+      broadcast: async (prepared) => {
+        broadcasted.push(prepared)
+        return { hash: 'setup-sig' }
+      },
     })
-    expect(calls.map((call) => (call.body as { method?: string }).method ?? call.url)).toEqual([
+    expect(calls.map((call) => call.url)).toEqual([
       `${FLASH_API_BASE_URL}/quote`,
-      'getLatestBlockhash',
-      'sendTransaction',
-      'getSignatureStatuses',
       `${FLASH_API_BASE_URL}/order`,
     ])
-    expect(calls[2]?.body).toMatchObject({
-      method: 'sendTransaction',
-      params: ['signed-setup', { encoding: 'base64' }],
-    })
+    expect(rpcCalls).toEqual(['getLatestBlockhash', 'getSignatureStatuses'])
+    expect(broadcasted).toHaveLength(1)
+    expect(broadcasted[0]).toMatchObject({ vm: 'svm', chainId: SOLANA_CHAIN_ID })
+    expect(broadcasted[0]?.serialized.length).toBeGreaterThan(0)
   })
 
-  it('requires solanaRpcUrl when setup instructions are present', async () => {
+  it('requires the SVM chain when setup instructions are present', async () => {
     const { quoter } = transport(() => ({
       quoteId: 'q_sol',
       to: { amount: '1' },
@@ -521,29 +546,23 @@ describe('FlashQuoteTransport', () => {
     expect(calls[1]?.body).toEqual({ signedSetupTx: 'unsigned-setup-signed' })
   })
 
-  it('confirms a pending Solana setup on the injected RPC before the order', async () => {
+  it('confirms a pending Solana setup on the SVM chain before the order', async () => {
     const signedSetup = getBase64Decoder().decode(Uint8Array.of(1, ...new Uint8Array(64).fill(7)))
-    const { calls, quoter } = transport(
-      (call) => {
-        if (call.url.endsWith('/quote')) {
-          return {
-            quoteId: 'q_sol',
-            to: { amount: '1' },
-            setupTxs: ['unsigned-setup'],
-            svm: { orderMessage: 'DFS|m=mint|t=1|h=abc', nonce: '1', deadline: '2' },
-          }
+    const { calls, quoter } = transport((call) => {
+      if (call.url.endsWith('/quote')) {
+        return {
+          quoteId: 'q_sol',
+          to: { amount: '1' },
+          setupTxs: ['unsigned-setup'],
+          svm: { orderMessage: 'DFS|m=mint|t=1|h=abc', nonce: '1', deadline: '2' },
         }
-        if (call.url.endsWith('/setup-transaction')) return { status: 'pending' }
-        const body = call.body as { method?: string }
-        if (body.method === 'getSignatureStatuses') {
-          return { result: { value: [{ confirmationStatus: 'confirmed', err: null }] } }
-        }
-        return { orderId: 'ord_1' }
-      },
-      { solanaRpcUrl },
-    )
+      }
+      if (call.url.endsWith('/setup-transaction')) return { status: 'pending' }
+      return { orderId: 'ord_1' }
+    })
     const quote = await quoter.quote(solanaRequest())
     if (!quote.executeSvmOrigin) throw new Error('missing executeSvmOrigin')
+    const { rpc, calls: rpcCalls } = chainRpc()
     await quote.executeSvmOrigin({
       signMessage: async () => new Uint8Array(64).fill(2),
       signTransaction: async () => ({
@@ -551,16 +570,80 @@ describe('FlashQuoteTransport', () => {
         chainId: SOLANA_CHAIN_ID,
         serialized: signedSetup,
       }),
+      rpc,
     })
-    expect(calls.map((call) => (call.body as { method?: string } | undefined)?.method ?? call.url)).toEqual([
+    expect(calls.map((call) => call.url)).toEqual([
       `${FLASH_API_BASE_URL}/quote`,
       `${FLASH_API_BASE_URL}/setup-transaction`,
-      'getSignatureStatuses',
       `${FLASH_API_BASE_URL}/order`,
     ])
+    expect(rpcCalls).toEqual(['getSignatureStatuses'])
   })
 
-  it('requires solanaRpcUrl when a prebuilt setup is still pending', async () => {
+  it('broadcasts setup instructions with the chain prepareSend path', async () => {
+    const { quoter } = transport((call) => {
+      if (call.url.endsWith('/quote')) {
+        return {
+          quoteId: 'q_sol',
+          to: { amount: '1' },
+          svm: {
+            orderMessage: 'DFS|m=mint|t=1|h=abc',
+            nonce: '1',
+            deadline: '2',
+            delegateIx: {
+              programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+              accounts: [{ pubkey: solTaker, isSigner: true, isWritable: true }],
+              data: getBase58Decoder().decode(Uint8Array.of(1)),
+            },
+          },
+        }
+      }
+      return { orderId: 'ord_1' }
+    })
+    const { rpc } = chainRpc()
+    const preparedSeen: SvmPreparedTx[] = []
+    const orders: Array<{ applyLanding?: boolean; landing: { mev?: string } }> = []
+    const submitted: string[] = []
+    const chain: ChainTransport & { rpc: SvmRpcLike } = {
+      chainId: SOLANA_CHAIN_ID,
+      vm: 'svm',
+      rpc,
+      prepareSend: async (prepared, order) => {
+        if (prepared.vm !== 'svm') throw new Error('expected an svm setup')
+        preparedSeen.push(prepared)
+        orders.push(order)
+        return {
+          prepared,
+          submit: async (signed) => {
+            submitted.push(signed.serialized)
+            return { hash: 'setup-sig', landing: null }
+          },
+        }
+      },
+      waitForTransaction: async () => {
+        throw new Error('unused')
+      },
+    }
+    const wallet: SvmWalletTransport = {
+      address: solTaker,
+      chainId: SOLANA_CHAIN_ID,
+      vm: 'svm',
+      signTransaction: async (prepared) => ({
+        vm: 'svm',
+        chainId: prepared.chainId,
+        serialized: `${prepared.serialized}-signed`,
+      }),
+      signMessage: async () => new Uint8Array(64).fill(1),
+    }
+    const sendor = new Sendor({ quoters: [quoter], chains: [chain] })
+    const quote = await sendor.quote(solanaRequest())
+    await sendor.send({ quote, wallet })
+    expect(preparedSeen).toHaveLength(1)
+    expect(orders).toEqual([{ quote, landing: {}, applyLanding: false }])
+    expect(submitted).toEqual([`${preparedSeen[0]?.serialized}-signed`])
+  })
+
+  it('requires the SVM chain when a prebuilt setup is still pending', async () => {
     const { quoter } = transport((call) => {
       if (call.url.endsWith('/quote')) {
         return {

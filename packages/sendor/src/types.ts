@@ -196,6 +196,8 @@ type QuoteBase = {
   executeSvmOrigin?: (input: {
     signMessage: (message: Uint8Array) => Promise<Uint8Array>
     signTransaction: (prepared: SvmPreparedTx) => Promise<SignedTx>
+    rpc?: SvmRpcLike
+    broadcast?: (prepared: SvmPreparedTx) => Promise<{ hash: string }>
   }) => Promise<{ hash: string }>
   waitForFill?: (input: { originHash: string }) => Promise<SwapResult>
 }
@@ -219,11 +221,16 @@ export type SvmCompilePending = {
   compile(rpc: SvmRpcLike): Promise<Quote>
 }
 
+export type QuoteContext = {
+  rpcUrl: string
+}
+
 export type QuoteTransport = {
   id: string
   supports(request: QuoteRequest): boolean
-  quote(request: QuoteRequest): Promise<Quote | SvmCompilePending>
+  quote(request: QuoteRequest, context?: QuoteContext): Promise<Quote | SvmCompilePending>
   svmCompileChainId?(request: QuoteRequest): number | undefined
+  evmRpcChainId?(request: QuoteRequest): number | undefined
 }
 
 export type TransactionPollOptions = {
@@ -257,6 +264,8 @@ export type ChainTransport = {
 export type SendOrder = {
   quote: Quote
   landing: LandingRequest
+  /** False submits on public RPC and does not append a landing tip. Setup sends use this. */
+  applyLanding?: boolean
 }
 
 export type PendingSend = {
@@ -311,6 +320,7 @@ type WalletTransportBase<V extends Vm> = {
   address: string
   chainId: number
   vm: V
+  rpcUrl?: string
 }
 
 type WalletSignFor<V extends Vm> = V extends 'evm'
