@@ -602,14 +602,16 @@ describe('FlashQuoteTransport', () => {
     })
     const { rpc } = chainRpc()
     const preparedSeen: SvmPreparedTx[] = []
+    const orders: Array<{ applyLanding?: boolean; landing: { mev?: string } }> = []
     const submitted: string[] = []
     const chain: ChainTransport & { rpc: SvmRpcLike } = {
       chainId: SOLANA_CHAIN_ID,
       vm: 'svm',
       rpc,
-      prepareSend: async (prepared) => {
+      prepareSend: async (prepared, order) => {
         if (prepared.vm !== 'svm') throw new Error('expected an svm setup')
         preparedSeen.push(prepared)
+        orders.push(order)
         return {
           prepared,
           submit: async (signed) => {
@@ -637,6 +639,7 @@ describe('FlashQuoteTransport', () => {
     const quote = await sendor.quote(solanaRequest())
     await sendor.send({ quote, wallet })
     expect(preparedSeen).toHaveLength(1)
+    expect(orders).toEqual([{ quote, landing: {}, applyLanding: false }])
     expect(submitted).toEqual([`${preparedSeen[0]?.serialized}-signed`])
   })
 

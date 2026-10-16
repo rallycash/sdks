@@ -534,6 +534,46 @@ describe('Sendor.send on a Solana transport with Temporal landing', () => {
     expect(swap.landing?.tipSkipped).toBe('below-tip-threshold')
   })
 
+  it('submits a setup send on public RPC without a swap tip', async () => {
+    const taker = await fixedTaker()
+    const recorder = recordingFetch()
+    const serialized = quoteTransaction(taker.address)
+    const chain = createSvmChainTransport({
+      rpcUrls: [RPC_A, RPC_B],
+      fetch: recorder.fetch,
+      landing: {
+        temporal: { lowLatencyKey: 'low-key', antiMevKey: 'anti-key' },
+      },
+    })
+    const quote: Quote = {
+      kind: 'same-chain',
+      source: 'fixture',
+      tokenIn: USDC,
+      tokenOut: BONK,
+      amountIn: 50_000_000n,
+      expectedAmountOut: 1_000_000n,
+      originChainId: SOLANA_CHAIN_ID,
+      originVm: 'svm',
+      prepared: { vm: 'svm', chainId: SOLANA_CHAIN_ID, serialized },
+    }
+    const pending = await chain.prepareSend(
+      { vm: 'svm', chainId: SOLANA_CHAIN_ID, serialized },
+      { quote, landing: { mev: 'secure' }, applyLanding: false },
+    )
+
+    expect(pending.prepared).toEqual({ vm: 'svm', chainId: SOLANA_CHAIN_ID, serialized })
+    const submitted = await pending.submit({
+      vm: 'svm',
+      chainId: SOLANA_CHAIN_ID,
+      serialized: await signBase64(taker.keyPair, serialized),
+    })
+
+    expect(submitted.landing).toBeNull()
+    expect(recorder.gets).toEqual([])
+    expect(sortedUrls(recorder.posts)).toEqual([RPC_A, RPC_B].sort())
+    expect(tipTransfer(recorder.posts[0]?.transaction ?? '')).toBeNull()
+  })
+
   it('resolves on the first accepting target without aborting the slower ones', async () => {
     let releaseEwr1: (reply: Reply) => void = () => undefined
     const taker = await fixedTaker()

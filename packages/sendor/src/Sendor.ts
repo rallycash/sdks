@@ -26,7 +26,6 @@ import type {
   ExecutedSwap,
   FailedResult,
   LandingReport,
-  LandingRequest,
   PendingSend,
   PreparedTx,
   Quote,
@@ -313,7 +312,6 @@ export class Sendor {
                     wallet: svmWallet,
                     prepared,
                     quote,
-                    landing: input.landing ?? {},
                   }),
               }
             : {}),
@@ -803,11 +801,11 @@ async function broadcastOnSvmChain(input: {
   wallet: SvmWalletTransport
   prepared: SvmPreparedTx
   quote: Quote
-  landing: LandingRequest
 }): Promise<{ hash: string }> {
   const pending = await input.chain.prepareSend(input.prepared, {
     quote: input.quote,
-    landing: input.landing,
+    landing: {},
+    applyLanding: false,
   })
   const prepared = pending.prepared.vm === 'svm' ? pending.prepared : input.prepared
   const signed = await input.wallet.signTransaction(prepared)

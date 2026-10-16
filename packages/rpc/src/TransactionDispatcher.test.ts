@@ -191,6 +191,34 @@ describe('TransactionDispatcher', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
   })
 
+  it('uses the relayer hash when an HTTP error body says already known', async () => {
+    installFetch(
+      async () =>
+        new Response(JSON.stringify({ error: { message: 'already known' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+    const dispatcher = new TransactionDispatcher({
+      evm: {
+        rpcUrls: URLS,
+        sponsor: async () => ({
+          serializedTransaction: RAW,
+          txHash: '0xaaa1' as Hex,
+        }),
+      },
+    })
+
+    const result = await dispatcher.send({
+      chain: 'evm',
+      sponsor: true,
+      transaction: TX,
+      signer: evmSigner,
+    })
+
+    expect(result.hash).toBe('0xaaa1')
+  })
+
   it('uses the relayer hash when every rebroadcast is already known', async () => {
     installFetch(async () =>
       rpcResponse({ error: { message: 'already known' } }),

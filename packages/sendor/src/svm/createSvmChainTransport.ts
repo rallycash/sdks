@@ -272,7 +272,7 @@ export function createSvmChainTransport(input: {
       if (prepared.vm !== 'svm') {
         throw new SendorTransportError('svm', `svm chain cannot send ${prepared.vm} transaction`)
       }
-      if (!landing?.policy.lowLatencyKey || !tipFloor) {
+      if (order.applyLanding === false || !landing?.policy.lowLatencyKey || !tipFloor) {
         return {
           prepared,
           async submit(signed) {

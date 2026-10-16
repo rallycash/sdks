@@ -441,27 +441,39 @@ async function jsonRpc(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
-  if (!response.ok) {
-    throw new Error(`RPC HTTP ${response.status}`)
+  const text = await response.text()
+  let body: unknown
+  try {
+    body = text ? JSON.parse(text) : undefined
+  } catch {
+    body = undefined
   }
-  const body: unknown = await response.json()
+  if (typeof body === 'object' && body !== null && 'error' in body && body.error != null) {
+    throw new Error(rpcErrorMessage(body.error))
+  }
+  if (!response.ok) {
+    throw new Error(text.trim() || `RPC HTTP ${response.status}`)
+  }
   if (typeof body !== 'object' || body === null) {
     throw new Error('RPC response was not an object')
-  }
-  if ('error' in body && body.error != null) {
-    const message =
-      typeof body.error === 'object' &&
-      body.error !== null &&
-      'message' in body.error &&
-      typeof body.error.message === 'string'
-        ? body.error.message
-        : 'RPC error'
-    throw new Error(message)
   }
   if (!('result' in body)) {
     throw new Error('RPC response missing result')
   }
   return body.result
+}
+
+function rpcErrorMessage(error: unknown): string {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message
+  ) {
+    return error.message
+  }
+  return 'RPC error'
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

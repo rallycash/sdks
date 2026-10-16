@@ -264,6 +264,8 @@ export type ChainTransport = {
 export type SendOrder = {
   quote: Quote
   landing: LandingRequest
+  /** False submits on public RPC and does not append a landing tip. Setup sends use this. */
+  applyLanding?: boolean
 }
 
 export type PendingSend = {
