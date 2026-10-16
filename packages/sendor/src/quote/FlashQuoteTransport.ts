@@ -3,6 +3,7 @@ import { isEvmAddress, isSolanaAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { jsonFetch, type FetchLike } from '../http/jsonFetch.js'
 import { SOLANA_CHAIN_ID } from '../svm/solanaChainId.js'
+import type { SvmRpcLike } from '../svm/svmRpc.js'
 import type {
   Eip712TypedData,
   Eip712TypeField,
@@ -65,7 +66,6 @@ export type FlashQuoteTransportConfig = {
   baseUrl?: string
   fetch?: FetchLike
   slippageBps?: number
-  solanaRpcUrl?: string
   pollIntervalMs?: number
   pollMaxAttempts?: number
   sleep?: (ms: number) => Promise<void>
@@ -103,7 +103,6 @@ export class FlashQuoteTransport implements QuoteTransport {
   private readonly baseUrl: string
   private readonly fetchImpl: FetchLike
   private readonly slippageBps: number
-  private readonly solanaRpcUrl: string | undefined
   private readonly pollIntervalMs: number
   private readonly pollMaxAttempts: number
   private readonly sleep: (ms: number) => Promise<void>
@@ -116,7 +115,6 @@ export class FlashQuoteTransport implements QuoteTransport {
     this.baseUrl = (config.baseUrl ?? FLASH_API_BASE_URL).replace(/\/$/, '')
     this.fetchImpl = config.fetch ?? fetch
     this.slippageBps = config.slippageBps ?? DEFAULT_SLIPPAGE_BPS
-    this.solanaRpcUrl = config.solanaRpcUrl
     this.pollIntervalMs = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
     this.pollMaxAttempts = config.pollMaxAttempts ?? DEFAULT_POLL_MAX_ATTEMPTS
     this.sleep = config.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -298,11 +296,11 @@ export class FlashQuoteTransport implements QuoteTransport {
         chainId: request.tokenIn.chainId,
         serialized: getBase58Decoder().decode(new TextEncoder().encode(message)),
       },
-      executeSvmOrigin: async ({ signMessage, signTransaction }) => {
+      executeSvmOrigin: async ({ signMessage, signTransaction, rpc, broadcast }) => {
         if (setupTxs.length > 0) {
-          await this.submitSignedSetups(setupTxs, request, signTransaction)
+          await this.submitSignedSetups(setupTxs, request, signTransaction, rpc)
         } else if (setup.length > 0) {
-          await this.submitSolanaSetup(request.taker ?? '', setup, signTransaction)
+          await this.submitSolanaSetup(request.taker ?? '', setup, rpc, broadcast)
         }
         const sponsoredSigned = sponsored
           ? await this.signSolana(sponsored, request, signTransaction)
@@ -388,17 +386,18 @@ export class FlashQuoteTransport implements QuoteTransport {
     setupTxs: readonly string[],
     request: QuoteRequest,
     signTransaction: (prepared: SvmPreparedTx) => Promise<SignedTx>,
+    rpc: SvmRpcLike | undefined,
   ): Promise<void> {
     for (const setupTx of setupTxs) {
       const signed = await this.signSolana(setupTx, request, signTransaction)
       const posted = await this.postSetup(signed)
       if (posted === 'pending') {
-        if (!this.solanaRpcUrl) {
+        if (!rpc) {
           throw new SendorConfigError(
-            'FlashQuoteTransport requires solanaRpcUrl to confirm a pending Solana setup transaction',
+            'Flash Solana setup requires the registered SVM chain transport to confirm a pending Solana setup transaction',
           )
         }
-        await this.waitForSolanaSignature(firstSignatureBase58(signed))
+        await this.waitForSolanaSignature(rpc, firstSignatureBase58(signed))
       }
     }
   }
@@ -406,36 +405,22 @@ export class FlashQuoteTransport implements QuoteTransport {
   private async submitSolanaSetup(
     feePayer: string,
     instructions: readonly FlashSolanaInstruction[],
-    signTransaction: (prepared: SvmPreparedTx) => Promise<SignedTx>,
+    rpc: SvmRpcLike | undefined,
+    broadcast: ((prepared: SvmPreparedTx) => Promise<{ hash: string }>) | undefined,
   ): Promise<void> {
-    if (!this.solanaRpcUrl) {
+    if (!rpc || !broadcast) {
       throw new SendorConfigError(
-        'FlashQuoteTransport requires solanaRpcUrl to submit Solana token setup',
+        'Flash Solana setup requires the registered SVM chain transport',
       )
     }
-    const blockhash = await this.latestBlockhash()
+    const blockhash = await this.latestBlockhash(rpc)
     const unsigned = compileUnsignedLegacyTransaction({ feePayer, blockhash, instructions })
-    const signed = await signTransaction({
+    const { hash } = await broadcast({
       vm: 'svm',
       chainId: SOLANA_CHAIN_ID,
       serialized: unsigned,
     })
-    if (signed.vm !== 'svm' || !signed.serialized) {
-      throw new SendorTransportError(this.id, 'Flash Solana setup signature is empty')
-    }
-    const signature = await this.sendSolanaTransaction(signed.serialized)
-    await this.waitForSolanaSignature(signature)
-  }
-
-  private async sendSolanaTransaction(serialized: string): Promise<string> {
-    const body = await this.solanaRpc<{ result?: string }>({
-      method: 'sendTransaction',
-      params: [serialized, { encoding: 'base64' }],
-    })
-    if (!body.result) {
-      throw new SendorTransportError(this.id, 'Solana RPC did not return a signature')
-    }
-    return body.result
+    await this.waitForSolanaSignature(rpc, hash)
   }
 
   private async postSetup(signedSetupTx: string): Promise<'confirmed' | 'pending'> {
@@ -448,46 +433,21 @@ export class FlashQuoteTransport implements QuoteTransport {
     throw new SendorTransportError(this.id, 'Flash setup transaction was not accepted')
   }
 
-  private async latestBlockhash(): Promise<string> {
-    const body = await this.solanaRpc<{ result?: { value?: { blockhash?: string } } }>({
-      method: 'getLatestBlockhash',
-      params: [{ commitment: 'confirmed' }],
-    })
-    const blockhash = body.result?.value?.blockhash
+  private async latestBlockhash(rpc: SvmRpcLike): Promise<string> {
+    const body = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()
+    const blockhash = body.value.blockhash
     if (!blockhash) {
       throw new SendorTransportError(this.id, 'Solana RPC did not return a blockhash')
     }
     return blockhash
   }
 
-  private async solanaRpc<T>(payload: { method: string; params: unknown }): Promise<T> {
-    if (!this.solanaRpcUrl) {
-      throw new SendorConfigError(
-        'FlashQuoteTransport requires solanaRpcUrl to submit Solana token setup',
-      )
-    }
-    const body = (await jsonFetch(this.fetchImpl, this.id, this.solanaRpcUrl, {
-      method: 'POST',
-      body: { jsonrpc: '2.0', id: 1, method: payload.method, params: payload.params },
-    })) as T & { error?: { message?: string } }
-    if (body.error) {
-      throw new SendorTransportError(
-        this.id,
-        body.error.message ?? 'Solana RPC request failed',
-      )
-    }
-    return body
-  }
-
-  private async waitForSolanaSignature(signature: string): Promise<void> {
+  private async waitForSolanaSignature(rpc: SvmRpcLike, signature: string): Promise<void> {
     for (let attempt = 0; attempt < this.pollMaxAttempts; attempt += 1) {
-      const body = await this.solanaRpc<{
-        result?: { value?: Array<{ err?: unknown; confirmationStatus?: string | null } | null> }
-      }>({
-        method: 'getSignatureStatuses',
-        params: [[signature], { searchTransactionHistory: true }],
-      })
-      const status = body.result?.value?.[0]
+      const body = await rpc
+        .getSignatureStatuses([signature], { searchTransactionHistory: true })
+        .send()
+      const status = body.value?.[0]
       if (status?.err) {
         throw new SendorTransportError(this.id, 'Flash Solana setup transaction failed')
       }

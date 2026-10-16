@@ -1,5 +1,7 @@
 import {
+  createPublicClient,
   encodeAbiParameters,
+  http,
   keccak256,
   type Hex,
   type StateOverride,
@@ -7,7 +9,7 @@ import {
 import { isEvmAddress } from '../address.js'
 import { SendorConfigError, SendorTransportError } from '../errors.js'
 import { getAmountFromTransferLogs } from '../evm/getAmountFromTransferLogs.js'
-import type { Quote, QuoteRequest, QuoteTransport } from '../types.js'
+import type { Quote, QuoteContext, QuoteRequest, QuoteTransport } from '../types.js'
 import {
   encodeUniswapSwap,
   isNativeAsset,
@@ -49,7 +51,6 @@ export type UniswapSimulationClient = {
 
 export type UniswapQuoteTransportConfig = {
   paths: readonly UniswapSwapPath[]
-  publicClient: UniswapSimulationClient
   slippageBps?: number
 }
 
@@ -174,10 +175,17 @@ function buildSwapStateOverrides(input: {
   return overrides
 }
 
+function simulationClient(rpcUrl: string) {
+  return createPublicClient({
+    transport: http(rpcUrl, { retryCount: 0 }),
+  })
+}
+
+type SimulationClient = ReturnType<typeof simulationClient>
+
 export class UniswapQuoteTransport implements QuoteTransport {
   readonly id = 'uniswap'
   private readonly paths: readonly UniswapSwapPath[]
-  private readonly publicClient: UniswapSimulationClient
   private readonly slippageBps: number
 
   constructor(config: UniswapQuoteTransportConfig) {
@@ -185,7 +193,6 @@ export class UniswapQuoteTransport implements QuoteTransport {
       throw new SendorConfigError('UniswapQuoteTransport requires at least one path')
     }
     this.paths = config.paths
-    this.publicClient = config.publicClient
     this.slippageBps = config.slippageBps ?? DEFAULT_SLIPPAGE_BPS
   }
 
@@ -198,7 +205,12 @@ export class UniswapQuoteTransport implements QuoteTransport {
     return this.matchingPaths(request).length > 0
   }
 
-  async quote(request: QuoteRequest): Promise<Quote> {
+  evmRpcChainId(request: QuoteRequest): number | undefined {
+    if (!this.supports(request)) return undefined
+    return request.tokenIn.chainId
+  }
+
+  async quote(request: QuoteRequest, context?: QuoteContext): Promise<Quote> {
     if (request.tokenIn.chainId !== request.tokenOut.chainId) {
       throw new SendorTransportError(this.id, 'Uniswap quotes same-chain EVM swaps only')
     }
@@ -221,12 +233,17 @@ export class UniswapQuoteTransport implements QuoteTransport {
     if (!isEvmAddress(request.taker)) {
       throw new SendorTransportError(this.id, 'Uniswap taker must be an EVM address')
     }
+    const rpcUrl = context?.rpcUrl.trim()
+    if (!rpcUrl) {
+      throw new SendorConfigError('Uniswap simulation requires the EVM chain transport RPC')
+    }
+    const publicClient = simulationClient(rpcUrl)
 
     const failures: unknown[] = []
     let best: Quote | null = null
     for (const path of matches) {
       try {
-        const candidate = await this.quotePath(request, path, request.taker)
+        const candidate = await this.quotePath(request, path, request.taker, publicClient)
         if (!best || candidate.expectedAmountOut > best.expectedAmountOut) best = candidate
       } catch (error) {
         failures.push(error)
@@ -249,9 +266,10 @@ export class UniswapQuoteTransport implements QuoteTransport {
     request: QuoteRequest,
     path: UniswapSwapPath,
     taker: string,
+    publicClient: SimulationClient,
   ): Promise<Quote> {
     try {
-      return await this.simulatePath(request, path, taker)
+      return await this.simulatePath(request, path, taker, publicClient)
     } catch (error) {
       if (SendorTransportError.matchesError(error)) throw error
       const message = error instanceof Error ? error.message : 'Uniswap simulation failed'
@@ -263,6 +281,7 @@ export class UniswapQuoteTransport implements QuoteTransport {
     request: QuoteRequest,
     path: UniswapSwapPath,
     taker: string,
+    publicClient: SimulationClient,
   ): Promise<Quote> {
     const contracts = uniswapChainContracts(path.chainId)
     if (!contracts) {
@@ -286,6 +305,7 @@ export class UniswapQuoteTransport implements QuoteTransport {
       wrappedNative: contracts.wrappedNative,
     })
     const expectedAmountOut = await this.readSimulatedAmountOut({
+      publicClient,
       walletAddress: recipient,
       tokenIn: path.tokenIn,
       tokenOut: path.tokenOut,
@@ -329,6 +349,7 @@ export class UniswapQuoteTransport implements QuoteTransport {
   }
 
   private async readSimulatedAmountOut(input: {
+    publicClient: SimulationClient
     walletAddress: Hex
     tokenIn: string
     tokenOut: string
@@ -343,7 +364,7 @@ export class UniswapQuoteTransport implements QuoteTransport {
       permit2: input.permit2,
       universalRouter: input.tx.to,
     })
-    const result = await this.publicClient.simulateBlocks({
+    const result = await input.publicClient.simulateBlocks({
       blocks: [
         {
           stateOverrides,

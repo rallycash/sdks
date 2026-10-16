@@ -2,7 +2,7 @@
 
 Install with `yarn add @rallycash/sendor` (or `npm install @rallycash/sendor`).
 
-Class-based swap client. Inject quote, chain, and wallet transports. The library never reads `process.env`.
+Class-based swap client. Inject quote, chain, and wallet transports.
 
 Wallets only sign. Chains send. `Sendor` quotes, calls `signTransaction`, calls `sendTransaction`, then `waitForSwapResult`. Solana 0x compiles its versioned transaction with the RPC already on the registered SVM chain transport.
 
@@ -34,10 +34,10 @@ const sendor = new Sendor({
   ],
   quoters: [
     new ZeroExQuoteTransport({ apiKey: zeroExApiKey }),
-    new FlashQuoteTransport({ apiKey: flashApiKey, solanaRpcUrl }),
+    new FlashQuoteTransport({ apiKey: flashApiKey }),
     new JupiterQuoteTransport({ apiKey: jupiterApiKey }),
     new RelayQuoteTransport({ apiKey: relayApiKey }),
-    new UniswapQuoteTransport({ paths, publicClient }),
+    new UniswapQuoteTransport({ paths }),
   ],
 })
 ```
@@ -336,7 +336,7 @@ const signed = await wallet.signTransaction({
 
 ## `UniswapQuoteTransport`
 
-Same-chain EVM quotes for injected Uniswap paths. Paths may be different pairs. `supports` is true when at least one path matches the request tokenIn, tokenOut, and chain. `quote` simulates only those paths and keeps the highest `expectedAmountOut`. This is not an aggregator HTTP API. `publicClient` is injected and runs the Universal Router simulation. Addresses live in `UNISWAP_CHAIN_CONTRACTS` (Base `8453`: Universal Router, Permit2, wrapped native). A chain missing from that map is not quoted.
+Same-chain EVM quotes for injected Uniswap paths. Paths may be different pairs. `supports` is true when at least one path matches the request tokenIn, tokenOut, and chain. `quote` simulates only those paths and keeps the highest `expectedAmountOut`. This is not an aggregator HTTP API. `Sendor` builds the viem client from the default wallet `rpcUrl` when that wallet is on the quote chain, otherwise from the first `rpcUrls` entry on the registered EVM chain transport. Addresses live in `UNISWAP_CHAIN_CONTRACTS` (Base `8453`: Universal Router, Permit2, wrapped native). A chain missing from that map is not quoted. Sendor throws `SendorNoChainError` when the default wallet has no `rpcUrl` for that chain and no EVM chain `rpcUrls` entry is registered.
 
 ```ts
 import { UniswapQuoteTransport, UNISWAP_CHAIN_CONTRACTS } from "@rallycash/sendor"
@@ -350,7 +350,6 @@ const quoter = new UniswapQuoteTransport({
       hops: [{ protocol: "UNIV3", tokenIn: usdc, tokenOut: weth, fee: 500 }],
     },
   ],
-  publicClient,
   slippageBps: 50,
 })
 
@@ -452,7 +451,7 @@ const quote = await sendor.quote({
 
 Same-chain market swaps through Definitive Flash (`POST /quote`, then `POST /order`). EVM orders sign EIP-712 typed data. Solana orders Ed25519-sign `svm.orderMessage`. `waitForFill` polls `GET /orders/{orderId}` until the order is filled and reads the received amount from `filled.contraAmount`.
 
-`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions also needs `solanaRpcUrl`: those instructions are compiled, signed by the funder, and broadcast before the order. Solana `setupTxs` are signed and posted to `POST /setup-transaction`. A `pending` setup is confirmed on `solanaRpcUrl` before the order is submitted.
+`apiKey` is injected. A Solana quote that returns token-account, wrap, or delegation instructions uses the registered SVM chain transport. Blockhash and signature status go through `.rpc`. The setup transaction is signed and broadcast with `prepareSend` / `submit`. Solana `setupTxs` are signed and posted to `POST /setup-transaction`. A `pending` setup is confirmed on that chain `.rpc` before the order is submitted. There is no separate Solana RPC argument.
 
 When `allowance` is set, approve that spender for `amount` before `send`. Native EVM gas is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`; the wrap transaction is signed and submitted inside `executeOrigin`. Native SOL is the system address `11111111111111111111111111111111`, quoted as wSOL with `svmUseNativeSOL`. The wSOL mint alone spends an existing wSOL balance.
 
@@ -461,7 +460,6 @@ import { FlashQuoteTransport, SOLANA_CHAIN_ID } from "@rallycash/sendor"
 
 const quoter = new FlashQuoteTransport({
   apiKey: flashApiKey,
-  solanaRpcUrl,
   slippageBps: 50,
 })
 

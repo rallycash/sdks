@@ -113,6 +113,7 @@ export type {
   PreparedTx,
   Quote,
   QuoteAllowance,
+  QuoteContext,
   QuoteRequest,
   QuoteTransport,
   SameChainQuote,

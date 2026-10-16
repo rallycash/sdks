@@ -69,6 +69,6 @@ When adding a cache:
 
 ## Configuration boundary
 
-This package must never read `process.env`. Applications create transports and inject all configuration at their boundary. In particular, the Redis URL and logger belong in app wiring, not in a cache schema or shared package.
+Applications create transports and inject all configuration at their boundary. In particular, the Redis URL and logger belong in app wiring, not in a cache schema or shared package.
 
 For an in-memory-only test, pass only `InMemoryCacheTransport`. For production multi-replica caches, append a durable transport that implements `CacheTransport`; `@rallycash/redis` supplies the standard Redis implementation.

@@ -1,6 +1,6 @@
 # `@rallycash/rpc`
 
-Injected RPC helpers. Nothing in this package reads `process.env`, `Deno.env`, or `import.meta.env`. The host passes URLs, signers, and relayer calls in.
+Injected RPC helpers. The host passes URLs, signers, and relayer calls in.
 
 `withRpcFallback` takes `rpcUrls` and a `createClient` callback. `mode` is `sequential` (default: try URLs in order) or `race` (first success wins).
 

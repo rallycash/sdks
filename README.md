@@ -11,7 +11,7 @@ Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycas
 - [`@rallycash/cache`](packages/cache/README.md) - Schema-typed cache (`SchemaCache`) over ordered `CacheTransport`s, plus process-local `InMemoryCacheTransport`.
 - `@rallycash/logger` - Structured console logger (`Logger`, `logger`) with optional Grafana Cloud OTLP (`GrafanaLogTransport`). `LoggerType` is the contract host apps inject.
 
-Each package takes config on construction and does not read `process.env`.
+Each package takes config on construction.
 
 ## Install
 

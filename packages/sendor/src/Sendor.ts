@@ -26,6 +26,7 @@ import type {
   ExecutedSwap,
   FailedResult,
   LandingReport,
+  LandingRequest,
   PendingSend,
   PreparedTx,
   Quote,
@@ -37,7 +38,9 @@ import type {
   SignedTx,
   SuccessResult,
   SvmCompilePending,
+  SvmPreparedTx,
   SvmSwapResult,
+  SvmWalletTransport,
   SwapEvent,
   SwapHooks,
   SwapResult,
@@ -288,7 +291,9 @@ export class Sendor {
             `wallet ${wallet.vm}:${wallet.chainId} cannot sign a Solana origin`,
           )
         }
-        const signMessage = wallet.signMessage.bind(wallet)
+        const svmWallet = wallet
+        const svmChain = this.optionalSvmChain(quote.originChainId)
+        const signMessage = svmWallet.signMessage.bind(svmWallet)
         const submitted = await quote.executeSvmOrigin({
           signMessage: async (message) => {
             const signature = await signMessage(message)
@@ -298,7 +303,20 @@ export class Sendor {
             await emitSwapEvent(hooks, { stage: 'signed', status: 'ok', at, quote })
             return signature
           },
-          signTransaction: (prepared) => wallet.signTransaction(prepared),
+          signTransaction: (prepared) => svmWallet.signTransaction(prepared),
+          ...(svmChain
+            ? {
+                rpc: svmChain.rpc,
+                broadcast: (prepared) =>
+                  broadcastOnSvmChain({
+                    chain: svmChain,
+                    wallet: svmWallet,
+                    prepared,
+                    quote,
+                    landing: input.landing ?? {},
+                  }),
+              }
+            : {}),
         })
         hash = submitted.hash
       } else if (quote.executeOrigin) {
@@ -395,13 +413,41 @@ export class Sendor {
   private async quoteOne(quoter: QuoteTransport, request: QuoteRequest): Promise<TimedQuote> {
     const svmChainId = quoter.svmCompileChainId?.(request)
     if (svmChainId !== undefined) this.svmRpcFor(svmChainId)
-    const result = await quoter.quote(request)
+    const evmChainId = quoter.evmRpcChainId?.(request)
+    const context =
+      evmChainId === undefined ? undefined : { rpcUrl: this.simulationRpcUrl(evmChainId) }
+    const result = await quoter.quote(request, context)
     const quotedAt = Date.now()
     if (!isSvmCompilePending(result)) {
       return { quote: result, quotedAt, preparedAt: quotedAt }
     }
     const quote = await result.compile(this.svmRpcFor(result.originChainId))
     return { quote, quotedAt, preparedAt: Date.now() }
+  }
+
+  private simulationRpcUrl(chainId: number): string {
+    const wallet = this.defaultWallet
+    const walletRpcUrl = wallet?.vm === 'evm' && wallet.chainId === chainId ? wallet.rpcUrl?.trim() : undefined
+    if (walletRpcUrl) return walletRpcUrl
+    return this.evmRpcUrlFor(chainId)
+  }
+
+  private evmRpcUrlFor(chainId: number): string {
+    const chain = this.chains.get(chainKey('evm', chainId))
+    if (!chain || !hasEvmRpcUrls(chain)) {
+      throw new SendorNoChainError(chainId, 'evm')
+    }
+    const rpcUrl = chain.rpcUrls.find((url) => url.trim())
+    if (!rpcUrl) throw new SendorNoChainError(chainId, 'evm')
+    return rpcUrl.trim()
+  }
+
+  private optionalSvmChain(
+    chainId: number,
+  ): (ChainTransport & { rpc: SvmRpcLike }) | undefined {
+    const chain = this.chains.get(chainKey('svm', chainId))
+    if (!chain || !hasSvmRpc(chain)) return undefined
+    return chain
   }
 
   private svmRpcFor(chainId: number): SvmRpcLike {
@@ -750,6 +796,33 @@ type TimedQuote = {
 
 async function emitSwapEvent(hooks: SwapHooks, event: SwapEvent): Promise<void> {
   await hooks.onSwapEvent?.(event)
+}
+
+async function broadcastOnSvmChain(input: {
+  chain: ChainTransport
+  wallet: SvmWalletTransport
+  prepared: SvmPreparedTx
+  quote: Quote
+  landing: LandingRequest
+}): Promise<{ hash: string }> {
+  const pending = await input.chain.prepareSend(input.prepared, {
+    quote: input.quote,
+    landing: input.landing,
+  })
+  const prepared = pending.prepared.vm === 'svm' ? pending.prepared : input.prepared
+  const signed = await input.wallet.signTransaction(prepared)
+  const sent = await pending.submit(signed)
+  return { hash: sent.hash }
+}
+
+function hasEvmRpcUrls(
+  chain: ChainTransport,
+): chain is ChainTransport & { rpcUrls: readonly string[] } {
+  if (chain.vm !== 'evm' || !('rpcUrls' in chain)) return false
+  const rpcUrls = chain.rpcUrls
+  return (
+    Array.isArray(rpcUrls) && rpcUrls.some((url) => typeof url === 'string' && url.trim() !== '')
+  )
 }
 
 function hasSvmRpc(
