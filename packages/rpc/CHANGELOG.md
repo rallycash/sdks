@@ -1,5 +1,11 @@
 # @rallycash/rpc
 
+## 0.2.0
+
+### Minor Changes
+
+- a0d8b76: Add `TransactionDispatcher` and move `createEvmWalletTransport` and `createSvmWalletTransport` into `@rallycash/rpc`. `@rallycash/sendor` re-exports them.
+
 ## 0.1.0
 
 ### Minor Changes
