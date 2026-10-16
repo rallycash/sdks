@@ -1,48 +1,51 @@
-import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
 import {
-  isEvmPreparedSignature,
-  type Eip712TypedData,
+  type EvmPreparedTx,
   type EvmSignedTx,
+  type EvmSignTransaction,
+  type EvmSignTypedData,
   type EvmWalletTransport,
-  type PreparedTx,
-} from '../types.js'
+  WalletTransportError,
+} from './types.js'
 
-export type RemoteEvmSignTransaction = (tx: {
-  to: string
-  data?: string
-  value?: bigint
-  chainId: number
-}) => Promise<{ serialized: string }>
+function isTypedDataPrepared(prepared: EvmPreparedTx): boolean {
+  return (prepared as EvmPreparedTx & { kind?: string }).kind === 'signature'
+}
 
-export type RemoteEvmSignTypedData = (typedData: Eip712TypedData) => Promise<string>
-
-export function createRemoteEvmWalletTransport(input: {
+export function createEvmWalletTransport(input: {
   chainId: number
   address: string
-  signTransaction: RemoteEvmSignTransaction
-  signTypedData: RemoteEvmSignTypedData
+  signTransaction: EvmSignTransaction
+  signTypedData: EvmSignTypedData
 }): EvmWalletTransport {
   if (input.chainId <= 0) {
-    throw new SendorConfigError('createRemoteEvmWalletTransport requires a positive chainId')
+    throw new WalletTransportError(
+      'config',
+      'createEvmWalletTransport requires a positive chainId',
+    )
   }
   if (!input.address.trim()) {
-    throw new SendorConfigError('createRemoteEvmWalletTransport requires an address')
+    throw new WalletTransportError(
+      'config',
+      'createEvmWalletTransport requires an address',
+    )
   }
 
   return {
     address: input.address,
     chainId: input.chainId,
     vm: 'evm',
-    async signTransaction(prepared: PreparedTx): Promise<EvmSignedTx> {
-      if (prepared.vm !== 'evm' || isEvmPreparedSignature(prepared)) {
-        throw new SendorWalletMismatchError(
+    async signTransaction(prepared): Promise<EvmSignedTx> {
+      if (prepared.vm !== 'evm' || isTypedDataPrepared(prepared)) {
+        throw new WalletTransportError(
+          'mismatch',
           prepared.vm !== 'evm'
             ? `evm wallet cannot sign ${prepared.vm} transaction`
             : 'evm wallet cannot sign a typed-data signature as a transaction',
         )
       }
       if (prepared.chainId !== input.chainId) {
-        throw new SendorWalletMismatchError(
+        throw new WalletTransportError(
+          'mismatch',
           `prepared chain ${prepared.chainId} does not match wallet chain ${input.chainId}`,
         )
       }
@@ -61,7 +64,10 @@ export function createRemoteEvmWalletTransport(input: {
 
       const signed = await input.signTransaction(tx)
       if (!signed.serialized.trim()) {
-        throw new SendorConfigError('remote wallet sign returned an empty transaction')
+        throw new WalletTransportError(
+          'config',
+          'evm wallet sign returned an empty transaction',
+        )
       }
       return {
         vm: 'evm',
@@ -72,7 +78,10 @@ export function createRemoteEvmWalletTransport(input: {
     async signTypedData(typedData) {
       const signature = (await input.signTypedData(typedData)).trim()
       if (!signature) {
-        throw new SendorConfigError('remote wallet signTypedData returned an empty signature')
+        throw new WalletTransportError(
+          'config',
+          'evm wallet signTypedData returned an empty signature',
+        )
       }
       return signature
     },

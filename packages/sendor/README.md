@@ -206,15 +206,19 @@ const receipt = await chain.waitForTransaction(sent.hash, {
 
 ## `createEvmWalletTransport`
 
-The wallet signs. It does not submit.
+The wallet signs. It does not submit. The host adapts a viem wallet client, Privy, or a remote signer into the callbacks. Re-exported from `@rallycash/rpc`.
 
 ```ts
 import { createEvmWalletTransport } from "@rallycash/sendor"
 
 const wallet = createEvmWalletTransport({
   chainId: 8453,
-  walletClient,
   address: "0xfrom",
+  signTransaction: async ({ to, data, value, chainId }) => {
+    const serialized = await hostSign({ to, data, value, chainId })
+    return { serialized }
+  },
+  signTypedData: async (typedData) => hostSignTypedData(typedData),
 })
 
 const signed = await wallet.signTransaction({
@@ -236,34 +240,7 @@ const signed = await wallet.signTransaction({
 }
 ```
 
-`address` falls back to `walletClient.account.address` when omitted. `signTypedData` is required. An EVM wallet is `EvmWalletTransport`.
-
-## `createRemoteEvmWalletTransport`
-
-The host callback signs and returns the serialized transaction. It does not submit.
-
-```ts
-import { createRemoteEvmWalletTransport } from "@rallycash/sendor"
-
-const wallet = createRemoteEvmWalletTransport({
-  chainId: 8453,
-  address: "0xfrom",
-  signTransaction: async ({ to, data, value, chainId }) => {
-    const serialized = await hostSign({ to, data, value, chainId })
-    return { serialized }
-  },
-  signTypedData: async (typedData) => hostSignTypedData(typedData),
-})
-
-const signed = await wallet.signTransaction({
-  vm: "evm",
-  chainId: 8453,
-  to: "0xto",
-  data: "0x",
-})
-```
-
-Same `EvmSignedTx` as `createEvmWalletTransport`: `{ vm: "evm", chainId, serialized }`. `signTypedData` is required.
+The callback `signTransaction` returns `{ serialized }`. `signTypedData` is required. An EVM wallet is `EvmWalletTransport`.
 
 ## `createSvmChainTransport`
 
@@ -323,7 +300,7 @@ const sent = await chain.sendTransaction({
 
 ## `createSvmWalletTransport`
 
-The injected signer signs with `@solana/kit` (or any host signer) and returns the signed bytes. The host does not pass a submit function.
+The injected signer returns `{ serialized }`. The transport signs and does not submit. Re-exported from `@rallycash/rpc`. There is no wallet-client parameter.
 
 ```ts
 import { SOLANA_CHAIN_ID, createSvmWalletTransport } from "@rallycash/sendor"

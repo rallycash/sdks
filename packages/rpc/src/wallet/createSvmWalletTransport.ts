@@ -1,20 +1,20 @@
-import { isAddress } from '@solana/kit'
-import { isEvmAddress } from '../address.js'
-import { SendorConfigError, SendorWalletMismatchError } from '../errors.js'
-import type { SvmPreparedTx, SvmSignedTx, SvmWalletTransport } from '../types.js'
-
-export type SvmSignTransaction = (tx: {
-  serialized: string
-  chainId: number
-}) => Promise<{ serialized: string }>
-
-export type SvmSignMessage = (message: Uint8Array) => Promise<Uint8Array>
+import { isEvmAddress, isSolanaAddress } from './solanaAddress.js'
+import {
+  type SvmSignedTx,
+  type SvmSignMessage,
+  type SvmSignTransaction,
+  type SvmWalletTransport,
+  WalletTransportError,
+} from './types.js'
 
 function signMessageOrThrow(signMessage: SvmSignMessage): SvmSignMessage {
   return async (message) => {
     const signature = await signMessage(message)
     if (signature.length === 0) {
-      throw new SendorConfigError('svm wallet signMessage returned an empty signature')
+      throw new WalletTransportError(
+        'config',
+        'svm wallet signMessage returned an empty signature',
+      )
     }
     return signature
   }
@@ -27,32 +27,44 @@ export function createSvmWalletTransport(input: {
   signMessage: SvmSignMessage
 }): SvmWalletTransport {
   if (input.chainId <= 0) {
-    throw new SendorConfigError('createSvmWalletTransport requires a positive chainId')
+    throw new WalletTransportError(
+      'config',
+      'createSvmWalletTransport requires a positive chainId',
+    )
   }
   if (!input.address.trim()) {
-    throw new SendorConfigError('createSvmWalletTransport requires an address')
+    throw new WalletTransportError(
+      'config',
+      'createSvmWalletTransport requires an address',
+    )
   }
-  if (isEvmAddress(input.address) || !isAddress(input.address)) {
-    throw new SendorConfigError('createSvmWalletTransport requires a Solana address')
+  if (isEvmAddress(input.address) || !isSolanaAddress(input.address)) {
+    throw new WalletTransportError(
+      'config',
+      'createSvmWalletTransport requires a Solana address',
+    )
   }
 
   return {
     address: input.address,
     chainId: input.chainId,
     vm: 'svm',
-    async signTransaction(prepared: SvmPreparedTx): Promise<SvmSignedTx> {
+    async signTransaction(prepared): Promise<SvmSignedTx> {
       if (prepared.chainId !== input.chainId) {
-        throw new SendorWalletMismatchError(
+        throw new WalletTransportError(
+          'mismatch',
           `prepared chain ${prepared.chainId} does not match wallet chain ${input.chainId}`,
         )
       }
-
       const signed = await input.signTransaction({
         serialized: prepared.serialized,
         chainId: prepared.chainId,
       })
       if (!signed.serialized.trim()) {
-        throw new SendorConfigError('svm wallet sign returned an empty transaction')
+        throw new WalletTransportError(
+          'config',
+          'svm wallet sign returned an empty transaction',
+        )
       }
       return {
         vm: 'svm',

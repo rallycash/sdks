@@ -1,4 +1,4 @@
-import { withRpcFallback, type RpcProvider } from '@rallycash/rpc'
+import { createSvmWalletTransport, withRpcFallback, type RpcProvider } from '@rallycash/rpc'
 import {
   AccountRole,
   address,
@@ -27,13 +27,13 @@ import type { FetchLike } from '../http/jsonFetch.js'
 import { Sendor } from '../Sendor.js'
 import { usdCents, type LandingRequest, type Quote, type TokenRef } from '../types.js'
 import { createSvmChainTransport, type SvmLandingConfig } from './createSvmChainTransport.js'
-import { createSvmWalletTransport } from './createSvmWalletTransport.js'
 import { SOLANA_CHAIN_ID } from './solanaChainId.js'
 import type { SvmRpcLike } from './svmRpc.js'
 
-vi.mock('@rallycash/rpc', () => ({
-  withRpcFallback: vi.fn(),
-}))
+vi.mock('@rallycash/rpc', async () => {
+  const actual = await vi.importActual<typeof import('@rallycash/rpc')>('@rallycash/rpc')
+  return { ...actual, withRpcFallback: vi.fn() }
+})
 
 const RPC_A = 'https://rpc-a.example'
 const RPC_B = 'https://rpc-b.example'

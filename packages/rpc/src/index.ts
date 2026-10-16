@@ -1,6 +1,47 @@
 export {
-  withRpcFallback,
+  type DispatchErrorCode,
+  type DispatchRequest,
+  type DispatchResult,
+  type EvmDispatchRequest,
+  type EvmDispatchResult,
+  type EvmSigner,
+  type EvmSponsor,
+  type EvmSponsoredTransaction,
+  type EvmSponsorInput,
+  type EvmTransactionRequest,
+  type Hex,
+  type SolanaDispatchRequest,
+  type SolanaDispatchResult,
+  type SolanaSigner,
+  type SolanaSponsor,
+  type SolanaSponsoredTransaction,
+  type SolanaSponsorInput,
+  type SolanaTransactionRequest,
+  TransactionDispatchError,
+  TransactionDispatcher,
+  type TransactionDispatcherConfig,
+} from './TransactionDispatcher.js'
+export { createEvmWalletTransport } from './wallet/createEvmWalletTransport.js'
+export { createSvmWalletTransport } from './wallet/createSvmWalletTransport.js'
+export {
+  type Eip712TypedData,
+  type Eip712TypeField,
+  type Eip712Value,
+  type EvmPreparedTx,
+  type EvmSignedTx,
+  type EvmSignTransaction,
+  type EvmSignTypedData,
+  type EvmWalletTransport,
+  type SvmPreparedTx,
+  type SvmSignedTx,
+  type SvmSignMessage,
+  type SvmSignTransaction,
+  type SvmWalletTransport,
+  WalletTransportError,
+} from './wallet/types.js'
+export {
   type RpcFallbackMode,
   type RpcProvider,
   type WithRpcFallbackOpts,
+  withRpcFallback,
 } from './withRpcFallback.js'
