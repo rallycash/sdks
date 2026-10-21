@@ -92,14 +92,21 @@ describe('IngestLogTransport', () => {
     expect(body.logs[0]?.context.screen).toBe('feed')
   })
 
-  it('does not POST before a session exists', async () => {
+  it('POSTs a JSON batch when the caller has no session', async () => {
     const transport = new IngestLogTransport({
       url: 'https://api.example.test/logs',
       headers: () => ({}),
     })
     transport.send('warn', 'signed out', {})
     await transport.flush()
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const init = fetchMock.mock.calls[0]?.[1] as FetchInit | undefined
+    expect(init?.headers?.authorization).toBeUndefined()
+    expect(init?.headers?.['Content-Type']).toBe('application/json')
+    const body = JSON.parse(init?.body ?? '{}') as {
+      logs: Array<{ message: string }>
+    }
+    expect(body.logs[0]?.message).toBe('signed out')
   })
 
   it('drops logs below the configured minimum level', async () => {

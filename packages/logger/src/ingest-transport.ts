@@ -12,9 +12,9 @@ export interface IngestTransportOptions {
   /** Absolute URL of the ingest route, e.g. `https://api.example.com/logs`. */
   url: string
   /**
-   * Headers for each flush. Return no `authorization` to skip the send
-   * (console logging still happens). Called on flush so a fresh session
-   * token is used.
+   * Headers for each flush. Called on flush so a fresh session token is
+   * attached when one exists. The batch is still sent when there is no
+   * session.
    */
   headers?: IngestHeadersProvider | undefined
   /** Included on the batch for collectors that read it. The Rally API ignores it. */
@@ -196,13 +196,6 @@ async function resolveHeaders(
   return provider
 }
 
-function hasAuthorization(headers: IngestLogHeaders): boolean {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === 'authorization' && value.trim()) return true
-  }
-  return false
-}
-
 function unrefTimer(timer: TimerHandle): void {
   if (typeof timer !== 'object' || timer === null) return
   if (!('unref' in timer)) return
@@ -214,8 +207,8 @@ function unrefTimer(timer: TimerHandle): void {
 /**
  * Batching transport that POSTs JSON logs to an injected URL.
  * Failures are swallowed so logging never throws into application code.
- * Records are dropped when the host has no session yet, instead of being
- * held until a later user signs in.
+ * A batch is sent even when the caller has no session. It is not held
+ * until a later user signs in.
  */
 export class IngestLogTransport {
   private readonly url: string
@@ -273,7 +266,6 @@ export class IngestLogTransport {
       console.error('[IngestLogTransport] Failed to resolve headers:', error)
       return
     }
-    if (!hasAuthorization(headers)) return
 
     const body: IngestLogBatch = { logs: logsToSend }
     if (this.service) body.service = this.service

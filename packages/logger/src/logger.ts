@@ -28,8 +28,8 @@ const LEVEL_TO_CONSOLE: Record<LogLevel, ConsoleMethod> = {
  * Options for constructing a {@link Logger}. With no args the logger writes
  * to the console only. `grafana` ships logs to Grafana Cloud OTLP and needs
  * an access-policy token, so it belongs on a server. `ingest` ships the same
- * records to a host-supplied URL (for example an authenticated API proxy)
- * when the caller must not embed that token. Console output stays on either way.
+ * records to a host-supplied URL (for example the Rally API) when the
+ * caller must not embed that token. Console output stays on either way.
  */
 export interface LoggerConfig extends LoggerOptions {
   service?: string
