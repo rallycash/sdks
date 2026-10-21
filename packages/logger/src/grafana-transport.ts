@@ -33,6 +33,27 @@ export interface GrafanaTransportOptions {
   flushIntervalMs?: number | undefined
 }
 
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+/** UTF-8 base64 without Node's Buffer, so the same module can load in Expo. */
+function encodeBase64(value: string): string {
+  const bytes = new TextEncoder().encode(value)
+  let out = ''
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index] ?? 0
+    const hasSecond = index + 1 < bytes.length
+    const hasThird = index + 2 < bytes.length
+    const second = hasSecond ? (bytes[index + 1] ?? 0) : 0
+    const third = hasThird ? (bytes[index + 2] ?? 0) : 0
+    const triple = (first << 16) | (second << 8) | third
+    out += BASE64_ALPHABET[(triple >> 18) & 63] ?? ''
+    out += BASE64_ALPHABET[(triple >> 12) & 63] ?? ''
+    out += hasSecond ? (BASE64_ALPHABET[(triple >> 6) & 63] ?? '') : '='
+    out += hasThird ? (BASE64_ALPHABET[triple & 63] ?? '') : '='
+  }
+  return out
+}
+
 const DEFAULT_MIN_LEVEL: LogLevel = 'info'
 const DEFAULT_BATCH_SIZE = 100
 const DEFAULT_FLUSH_INTERVAL_MS = 1000
@@ -109,7 +130,7 @@ export class GrafanaLogTransport {
 
   constructor(options: GrafanaTransportOptions) {
     this.url = `${normalizeGrafanaOtlpUrl(options.otlpUrl)}/v1/logs`
-    this.authorization = `Basic ${Buffer.from(`${options.instanceId}:${options.token}`).toString('base64')}`
+    this.authorization = `Basic ${encodeBase64(`${options.instanceId}:${options.token}`)}`
     this.service = options.service
     this.env = options.env
     this.product = options.product ?? DEFAULT_PRODUCT
@@ -118,12 +139,19 @@ export class GrafanaLogTransport {
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
   }
 
-  send(level: LogLevel, message: string, context: Record<string, unknown>): void {
+  send(
+    level: LogLevel,
+    message: string,
+    context: Record<string, unknown>,
+    timeUnixMs?: number,
+  ): void {
     if (LEVEL_TO_NUMBER[level] < this.minLevelvalue) return
 
     const severity = LEVEL_TO_OTLP_SEVERITY[level]
+    const candidate = Math.trunc(timeUnixMs ?? Date.now())
+    const millis = Number.isSafeInteger(candidate) ? candidate : Date.now()
     this.batch.push({
-      timeUnixNano: `${BigInt(Date.now()) * 1_000_000n}`,
+      timeUnixNano: `${BigInt(millis) * 1_000_000n}`,
       severityNumber: severity.number,
       severityText: severity.text,
       body: { stringValue: message },

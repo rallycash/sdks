@@ -4,6 +4,11 @@ import {
   type GrafanaTransportOptions,
   getOrCreateGrafanaTransport,
 } from './grafana-transport.js'
+import {
+  type IngestLogTransport,
+  type IngestTransportOptions,
+  getOrCreateIngestTransport,
+} from './ingest-transport.js'
 import { LEVEL_TO_NUMBER } from './levels.js'
 import type { LoggerContext, LoggerOptions, LoggerType, LogLevel } from './logger.types.js'
 
@@ -20,14 +25,16 @@ const LEVEL_TO_CONSOLE: Record<LogLevel, ConsoleMethod> = {
 }
 
 /**
- * Options for constructing a {@link Logger}. Everything is optional — with no
- * args the logger writes to the console only. Passing `grafana` credentials
- * additionally ships logs to Grafana Cloud via OTLP (console output is kept so
- * platform log collectors still capture stdout).
+ * Options for constructing a {@link Logger}. With no args the logger writes
+ * to the console only. `grafana` ships logs to Grafana Cloud OTLP and needs
+ * an access-policy token, so it belongs on a server. `ingest` ships the same
+ * records to a host-supplied URL (for example an authenticated API proxy)
+ * when the caller must not embed that token. Console output stays on either way.
  */
 export interface LoggerConfig extends LoggerOptions {
   service?: string
   grafana?: GrafanaTransportOptions | undefined
+  ingest?: IngestTransportOptions | undefined
 }
 
 /**
@@ -43,6 +50,8 @@ export class Logger implements LoggerType {
   private service = 'rallycash'
   private grafanaTransport: GrafanaLogTransport | undefined
   private grafanaOptions: GrafanaTransportOptions | undefined
+  private ingestTransport: IngestLogTransport | undefined
+  private ingestOptions: IngestTransportOptions | undefined
 
   constructor(config: LoggerConfig = {}) {
     if (config.level) this.level = config.level
@@ -52,6 +61,10 @@ export class Logger implements LoggerType {
     if (config.grafana) {
       this.grafanaOptions = config.grafana
       this.grafanaTransport = getOrCreateGrafanaTransport(config.grafana)
+    }
+    if (config.ingest) {
+      this.ingestOptions = config.ingest
+      this.ingestTransport = getOrCreateIngestTransport(config.ingest)
     }
   }
 
@@ -90,10 +103,15 @@ export class Logger implements LoggerType {
       namespace: options?.namespace ?? this._namespace,
       context: { ...this.context, ...options?.context },
       grafana: this.grafanaOptions,
+      ingest: this.ingestOptions,
     })
   }
 
-  flush = (): Promise<void> => this.grafanaTransport?.flush() ?? Promise.resolve()
+  flush = (): Promise<void> =>
+    Promise.all([
+      this.grafanaTransport?.flush() ?? Promise.resolve(),
+      this.ingestTransport?.flush() ?? Promise.resolve(),
+    ]).then(() => undefined)
 
   private shouldLog = (targetLevel: LogLevel): boolean => {
     return LEVEL_TO_NUMBER[this.level] <= LEVEL_TO_NUMBER[targetLevel]
@@ -126,6 +144,7 @@ export class Logger implements LoggerType {
       console[method](line)
     }
     this.grafanaTransport?.send(level, line, context)
+    this.ingestTransport?.send(level, line, context)
   }
 
   private emitError = (
