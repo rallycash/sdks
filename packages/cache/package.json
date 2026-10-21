@@ -1,6 +1,6 @@
 {
   "name": "@rallycash/cache",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Schema-typed cache over ordered transports",
   "license": "MIT",
   "type": "module",
