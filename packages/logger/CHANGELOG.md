@@ -1,5 +1,11 @@
 # @rallycash/logger
 
+## 0.2.1
+
+### Patch Changes
+
+- 04f9c91: Send ingest batches when the caller has no session header. A bearer token is still attached when one exists.
+
 ## 0.2.0
 
 ### Minor Changes
