@@ -1,7 +1,7 @@
 {
   "name": "@rallycash/logger",
   "version": "0.1.0",
-  "description": "Structured console logger with optional Grafana Cloud OTLP",
+  "description": "Structured console logger with optional Grafana Cloud OTLP and authenticated ingest",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

@@ -151,6 +151,24 @@ describe('GrafanaLogTransport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a caller-supplied timestamp', async () => {
+    const transport = createTransport()
+    const timeUnixMs = 1_700_000_000_000
+    transport.send('info', 'hello', {}, timeUnixMs)
+    await transport.flush()
+    const [, init] = fetchMock.mock.calls[0] as [string, FetchInit]
+    const body = JSON.parse(init.body ?? '{}') as {
+      resourceLogs: Array<{
+        scopeLogs: Array<{
+          logRecords: Array<{ timeUnixNano: string }>
+        }>
+      }>
+    }
+    expect(body.resourceLogs[0]?.scopeLogs[0]?.logRecords[0]?.timeUnixNano).toBe(
+      `${BigInt(timeUnixMs) * 1_000_000n}`,
+    )
+  })
+
   it('does not POST when the batch is empty', async () => {
     const transport = createTransport()
     await transport.flush()
