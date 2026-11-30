@@ -10,6 +10,9 @@ name: AI Checks (Claude)
 #   Variable (optional): AI_CHECKS_ENABLED = true
 #   Variable (optional): AI_REVIEW_MODEL (defaults to sonnet; set to override)
 #
+# Comment triggers require author_association OWNER, MEMBER, or COLLABORATOR
+# so untrusted comments cannot start a job that has secrets or write permissions.
+#
 # Note: cannot push to fork head branches with the default GITHUB_TOKEN.
 
 on:
@@ -28,6 +31,7 @@ jobs:
       ${{ vars.AI_CHECKS_ENABLED == 'true'
       && (contains(github.event.comment.body, '@claude checks ') || endsWith(github.event.comment.body, '@claude checks'))
       && github.event.comment.user.type != 'Bot'
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
       && github.event.issue.pull_request != null }}
     runs-on: ubuntu-latest
     concurrency:

@@ -3,6 +3,11 @@
   "version": "0.3.0",
   "description": "Number formatting and fixed-point bigint conversion",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git",
+    "directory": "packages/numbers"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",

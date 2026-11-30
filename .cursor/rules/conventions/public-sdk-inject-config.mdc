@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Public SDK: inject on init
 
-**Every package under `packages/` is a public library.** It must stay usable from Chance, Rally, and third parties with different env shapes.
+**Every package under `packages/` is a public library.** It must stay usable from host apps and third parties with different env shapes.
 
 ## Rules
 

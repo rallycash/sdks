@@ -3,6 +3,11 @@
   "version": "0.2.0",
   "description": "Shared chain list for Rally products",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git",
+    "directory": "packages/networks"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",

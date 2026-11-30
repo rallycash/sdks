@@ -3,6 +3,11 @@
   "version": "0.1.2",
   "description": "Schema-typed cache over ordered transports",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git",
+    "directory": "packages/cache"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",

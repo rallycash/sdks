@@ -1,6 +1,11 @@
 {
   "name": "rallycash-sdks",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git"
+  },
   "packageManager": "yarn@4.9.1",
   "workspaces": [
     "packages/*"

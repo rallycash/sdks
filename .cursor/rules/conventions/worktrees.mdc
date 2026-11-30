@@ -1,27 +1,18 @@
 ---
-description: Numbered sdks-N slots under ~/Code/sdks; do not steal primary checkouts
+description: Numbered local worktree slots; do not steal primary checkouts
 alwaysApply: false
 ---
 
 # Worktrees
 
-Numbered slots live under `~/Code/sdks/`. The checkout inside each slot is always named `sdks`.
-
-```
-~/Code/sdks/
-├── sdks-1/sdks/
-├── sdks-2/sdks/
-└── sdks-N/sdks/
-```
+Use numbered local slots, each with one primary checkout owned by that slot's Cursor window.
 
 ```bash
-git worktree add ~/Code/sdks/sdks-N/sdks workspace-N
+git worktree add <slot-path> workspace-N
 ```
 
-Primary `sdks-N/sdks` is owned by that slot’s Cursor window. Babysit PRs in a sibling (`sdks-N/sdks-pr123`), never checkout/reset the primary.
+Babysit PRs in a sibling worktree, never checkout or reset the primary.
 
 `workspace-N` is a local placeholder (never push, never PR, never commit on it). Sync it to `origin/main` without checking out `main` when `main` lives in another worktree.
 
-This repo has no slot ports. Host apps (Chance `3N00` / Rally `4N00`) keep their own port rules.
-
-Until the local folder is moved, slot 3 may still live at `~/Code/sendy/sendy-3/sendy`. Treat that path as the same checkout.
+This repo has no slot ports. Host apps keep their own port rules.
