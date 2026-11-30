@@ -9,4 +9,4 @@ Edit under the workspace folder(s) open in this Cursor window. Run commands with
 
 Ask first before `git worktree add` into a sibling path, switching the IDE folder, or implementing in a hidden checkout.
 
-Do not steal another slot’s primary `sdks-N/sdks` path for PR babysitting.
+Do not steal another worktree's primary checkout for PR babysitting.

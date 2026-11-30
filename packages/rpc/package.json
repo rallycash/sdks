@@ -3,6 +3,11 @@
   "version": "0.2.0",
   "description": "Injected RPC URL fallback for one-shot calls",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git",
+    "directory": "packages/rpc"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",

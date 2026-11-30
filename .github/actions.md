@@ -12,11 +12,11 @@ Runs on every PR and on pushes to `main`:
 | Lint | `yarn lint:errors` |
 | Test | `yarn test` |
 
-Biome lint in CI uses `--diagnostic-level=error` (same as Chance). Warnings do not fail the job. Local `yarn lint` still reports warnings.
+Biome lint in CI uses `--diagnostic-level=error`. Warnings do not fail the job. Local `yarn lint` still reports warnings.
 
 ## AI review / fix / merge / checks (Claude)
 
-Same opt-in pattern and secret names as Chance.
+Opt-in only. Comment triggers (`issue_comment`, `pull_request_review_comment`) also require the commenter's `author_association` to be `OWNER`, `MEMBER`, or `COLLABORATOR` before the job runs. That keeps secrets and write permissions off untrusted comments. Pull-request body triggers are unchanged.
 
 | Workflow | Trigger | Variable gate |
 |----------|---------|---------------|

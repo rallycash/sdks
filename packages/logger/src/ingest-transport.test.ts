@@ -69,7 +69,7 @@ describe('IngestLogTransport', () => {
     const transport = new IngestLogTransport({
       url: 'https://api.example.test/logs',
       headers: () => ({ authorization: 'Bearer session' }),
-      service: 'cozy-mobile',
+      service: 'mobile-app',
       env: 'development',
       product: 'rally',
       minLevel: 'info',
@@ -86,7 +86,7 @@ describe('IngestLogTransport', () => {
       service?: string
       logs: Array<{ message: string; level: string; context: { screen?: string } }>
     }
-    expect(body.service).toBe('cozy-mobile')
+    expect(body.service).toBe('mobile-app')
     expect(body.logs[0]?.message).toBe('hello')
     expect(body.logs[0]?.level).toBe('info')
     expect(body.logs[0]?.context.screen).toBe('feed')

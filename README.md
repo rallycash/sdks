@@ -1,6 +1,6 @@
 # Rally Cash SDKs
 
-Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycash/sdks)). Packages live in [`packages/`](packages/).
+Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycash/sdks)). Packages live in [`packages/`](packages/). Licensed under [MIT](LICENSE).
 
 ## Packages
 
@@ -9,7 +9,7 @@ Rally Cash's public SDK monorepo ([`rallycash/sdks`](https://github.com/rallycas
 - [`@rallycash/rpc`](packages/rpc/README.md) - Injected RPC URL fallback for one-shot calls. `withRpcFallback` tries an injected URL list in `sequential` mode (default) or `race`.
 - [`@rallycash/numbers`](packages/numbers/README.md) - Number formatting (`NumberUtils`) and fixed-point bigint conversion (`BigIntUtils`).
 - [`@rallycash/cache`](packages/cache/README.md) - Schema-typed cache (`SchemaCache`) over ordered `CacheTransport`s, plus process-local `InMemoryCacheTransport`.
-- `@rallycash/logger` - Structured console logger (`Logger`, `logger`) with optional Grafana Cloud OTLP (`GrafanaLogTransport`). `LoggerType` is the contract host apps inject.
+- [`@rallycash/logger`](packages/logger/README.md) - Structured console logger (`Logger`, `logger`) with optional Grafana Cloud OTLP (`GrafanaLogTransport`) and host ingest (`IngestLogTransport`). `LoggerType` is the contract host apps inject.
 
 Each package takes config on construction.
 
@@ -38,4 +38,4 @@ yarn lint:errors
 
 `build`, `lint`, `changeset`, and `release` are the other scripts in [`package.json`](package.json).
 
-GitHub Actions: [`.github/actions.md`](.github/actions.md). Release notes for maintainers: [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions: [`.github/actions.md`](.github/actions.md). Release notes for maintainers: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).

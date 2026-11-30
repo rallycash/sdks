@@ -55,9 +55,9 @@ Summarize, then offer: commit, stash, bring (start-task only), leave, discard (n
 
 ## Resolve worktree root branch
 
-Path `.../sdks-N/sdks` (or the current `.../sendy-N/sendy` checkout) → `workspace-N`. Never push, PR, or commit on `workspace-N`.
+A numbered local worktree's primary checkout maps to `workspace-N`. Never push, PR, or commit on `workspace-N`.
 
-**Do not** `git checkout main` inside `sdks-N` when `main` may already be checked out in another worktree.
+**Do not** `git checkout main` in a slot's primary checkout when `main` may already be checked out in another worktree.
 
 ---
 

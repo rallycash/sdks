@@ -23,7 +23,7 @@ export interface GrafanaTransportOptions {
   service: string
   /** `deployment.environment` (e.g. `prod`, `staging`, `dev`). */
   env: string
-  /** Low-cardinality product label (`chance` / `rally` / `wallet` / `gacha`). */
+  /** Optional low-cardinality product label (any string). */
   product?: string | undefined
   /** Minimum level to forward. Defaults to `info`. */
   minLevel?: LogLevel | undefined

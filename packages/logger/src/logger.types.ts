@@ -9,10 +9,9 @@ export interface LoggerOptions {
 }
 
 /**
- * Structured logger contract shared across rally services. Implementations may
- * ship logs to console (see the default {@link Logger}), Grafana Cloud, etc. — callers
- * only depend on this interface so a package like `@rallycash/redis` can accept
- * any logger the host app provides.
+ * Structured logger contract. Implementations may ship logs to console (see the
+ * default {@link Logger}), Grafana Cloud, or a host ingest URL. Callers only
+ * depend on this interface so any package can accept the logger the host provides.
  */
 export interface LoggerType {
   level: LogLevel

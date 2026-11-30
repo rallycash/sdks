@@ -4,6 +4,9 @@ name: AI Review (Claude)
 #   1. PR body contains `@claude review` on opened / reopened / ready_for_review / edited
 #   2. PR comment: `@claude review [optional instructions]`
 #
+# Comment triggers require author_association OWNER, MEMBER, or COLLABORATOR
+# so untrusted comments cannot start a job that has secrets or write permissions.
+#
 # Setup (GitHub → Settings → Secrets and variables → Actions):
 #   Secret: ANTHROPIC_API_KEY
 #   Variable (optional): AI_REVIEW_ENABLED = true   (omit/false to skip)
@@ -35,6 +38,7 @@ jobs:
           github.event_name == 'issue_comment'
           && (contains(github.event.comment.body, '@claude review ') || endsWith(github.event.comment.body, '@claude review'))
           && github.event.comment.user.type != 'Bot'
+          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
           && github.event.issue.pull_request != null
         )
       ) }}

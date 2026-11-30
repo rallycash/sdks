@@ -61,7 +61,7 @@ export type HyperliquidNetwork = NetworkIdentity & {
   chainId: HyperliquidChainId
 }
 
-/** Chains ordinary buys, cash balances, and Privy can use. */
+/** On-chain EVM and Solana networks this package treats as settlement chains. */
 export type Network = EvmNetwork | SvmNetwork
 
 /** Every network `getNetwork` can return. */

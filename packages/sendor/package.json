@@ -3,6 +3,11 @@
   "version": "0.9.0",
   "description": "Inject-on-init swap SDK",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rallycash/sdks.git",
+    "directory": "packages/sendor"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./src/index.ts",
